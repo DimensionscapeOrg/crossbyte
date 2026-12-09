@@ -304,6 +304,8 @@ class TestSuites {
 		// Also in PortableSuite: what waits unsent, its water marks, and an
 		// overflow told as one.
 		runner.addCase(new crossbyte.net.NetConnectionOutputTest());
+		// Also in PortableSuite: what each end has sent and received, over each transport.
+		runner.addCase(new crossbyte.net.NetConnectionCountersTest());
 		runner.addCase(new crossbyte.net.NetConnectionSchemeTest());
 		// Also in PortableSuite: on Node a child runtime's clock is not the
 		// application's.

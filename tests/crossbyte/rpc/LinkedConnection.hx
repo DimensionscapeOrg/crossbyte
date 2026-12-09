@@ -25,6 +25,11 @@ class LinkedConnection implements INetConnection {
 	public var protocol:Protocol = TCP;
 	public var inTimestamp(default, null):Float = 0;
 	public var outTimestamp(default, null):Float = 0;
+	/** What `send` was given, and what reached `onData`, as a socket's connection counts them. **/
+	public var bytesSent(get, never):Float;
+	public var bytesReceived(get, never):Float;
+	public var messagesSent(get, never):Float;
+	public var messagesReceived(get, never):Float;
 	public var bufferInbound:Bool = false;
 	/** Whether this reports itself connected; see `becomeReady`. **/
 	public var isConnected:Bool = true;
@@ -45,6 +50,11 @@ class LinkedConnection implements INetConnection {
 	// its own for each read would be counted by every RPC allocation budget.
 	@:noCompletion private var __input:ByteArray = new ByteArray();
 	@:noCompletion private var __reading:Bool = false;
+
+	@:noCompletion private var __bytesSent:Float = 0.0;
+	@:noCompletion private var __bytesReceived:Float = 0.0;
+	@:noCompletion private var __messagesSent:Float = 0.0;
+	@:noCompletion private var __messagesReceived:Float = 0.0;
 
 	@:noCompletion private var __readEnabled:Bool = false;
 	@:noCompletion private var __onData:ByteArrayInput->Void = input -> {};
@@ -72,6 +82,8 @@ class LinkedConnection implements INetConnection {
 		}
 		sent++;
 		outTimestamp = Timer.getTime();
+		__bytesSent += data.length;
+		__messagesSent += 1.0;
 		if (peer != null) {
 			peer.receive(data);
 		}
@@ -109,6 +121,8 @@ class LinkedConnection implements INetConnection {
 
 	@:noCompletion private function receive(data:ByteArray):Void {
 		inTimestamp = Timer.getTime();
+		__bytesReceived += data.length;
+		__messagesReceived += 1.0;
 		if (bufferInbound) {
 			__pendingInputs.push(copyOf(data));
 			return;
@@ -165,6 +179,22 @@ class LinkedConnection implements INetConnection {
 			input.position = 0;
 			__onData(input);
 		}
+	}
+
+	@:noCompletion private inline function get_bytesSent():Float {
+		return __bytesSent;
+	}
+
+	@:noCompletion private inline function get_bytesReceived():Float {
+		return __bytesReceived;
+	}
+
+	@:noCompletion private inline function get_messagesSent():Float {
+		return __messagesSent;
+	}
+
+	@:noCompletion private inline function get_messagesReceived():Float {
+		return __messagesReceived;
 	}
 
 	@:noCompletion private inline function get_remoteAddress():String {

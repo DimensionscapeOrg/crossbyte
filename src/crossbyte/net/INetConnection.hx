@@ -31,6 +31,19 @@ interface INetConnection {
 	/** Timestamp of the most recent outbound payload, in CrossByte uptime seconds. */
 	public var outTimestamp(default, null):Float;
 	/**
+		Every byte sent since the connection opened, CrossByte's own framing
+		included where it frames, as a running `Float` total; see
+		`NetConnectionBase.bytesSent`. A connection of the application's own
+		counts what it can, or says 0.
+	**/
+	public var bytesSent(get, never):Float;
+	/** Every byte received since the connection opened; see `NetConnectionBase.bytesReceived`. */
+	public var bytesReceived(get, never):Float;
+	/** How many messages were sent; see `NetConnectionBase.messagesSent`. */
+	public var messagesSent(get, never):Float;
+	/** How many times `onData` was called; see `NetConnectionBase.messagesReceived`. */
+	public var messagesReceived(get, never):Float;
+	/**
 		Called when incoming data is available.
 
 		What it is handed is the application's to keep, unlike an event's

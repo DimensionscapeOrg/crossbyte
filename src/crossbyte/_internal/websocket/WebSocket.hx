@@ -302,7 +302,13 @@ class WebSocket implements crossbyte.core._internal.PassFlush #if !nodejs implem
 	 * Node, what was handed to Node's queue, which `outputBufferLength`
 	 * counts as still pending).
 	 */
-	public var bytesSent(default, null):Float = 0;
+	public var bytesSent(default, null):Float = 0.0;
+
+	/**
+	 * What this session has read from the network since it opened: its
+	 * opening handshake, and every frame whole, header and all.
+	 */
+	public var bytesReceived(default, null):Float = 0.0;
 
 	/**
 	 * What this session holds that is not yet handed to the system, or on
@@ -778,6 +784,7 @@ class WebSocket implements crossbyte.core._internal.PassFlush #if !nodejs implem
 		}
 
 		__heard = true;
+		bytesReceived += chunk.length;
 
 		// Its own region only: a Node Buffer can be a window onto a larger
 		// pooled allocation, and taking .buffer whole would carry bytes
@@ -1135,6 +1142,7 @@ class WebSocket implements crossbyte.core._internal.PassFlush #if !nodejs implem
 		}
 
 		__input.position = __inputPosition;
+		bytesReceived += totalBytes;
 
 		// Keyed on what was actually read, not on how the loop ended: a loop
 		// that ended at the peer's disconnect still delivers what came before

@@ -616,6 +616,27 @@ class Capture implements INetConnection {
 	public var protocol:Protocol = TCP;
 	public var inTimestamp(default, null):Float = 0;
 	public var outTimestamp(default, null):Float = 0;
+	// Not counted: nothing reads them here.
+	public var bytesSent(get, never):Float;
+	public var bytesReceived(get, never):Float;
+	public var messagesSent(get, never):Float;
+	public var messagesReceived(get, never):Float;
+
+	@:noCompletion private inline function get_bytesSent():Float {
+		return 0.0;
+	}
+
+	@:noCompletion private inline function get_bytesReceived():Float {
+		return 0.0;
+	}
+
+	@:noCompletion private inline function get_messagesSent():Float {
+		return 0.0;
+	}
+
+	@:noCompletion private inline function get_messagesReceived():Float {
+		return 0.0;
+	}
 	public var bufferInbound:Bool = false;
 
 	/** The last frame sent, its bytes. **/

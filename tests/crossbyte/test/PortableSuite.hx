@@ -176,6 +176,8 @@ class PortableSuite {
 		runner.addCase(new crossbyte.net.NetConnectionLifecycleTest());
 		// What waits unsent, its water marks, and an overflow told as one.
 		runner.addCase(new crossbyte.net.NetConnectionOutputTest());
+		// What each end has sent and received, over TCP, TLS, WebSocket and reliable UDP.
+		runner.addCase(new crossbyte.net.NetConnectionCountersTest());
 		// A URI a connection cannot use, said with what would work; ws:// in a page.
 		runner.addCase(new crossbyte.net.NetConnectionSchemeTest());
 		// Whose clock a NetConnection's stamps are, in a child runtime.

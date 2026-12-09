@@ -877,8 +877,12 @@ class Socket extends EventDispatcher implements IDataInput implements IDataOutpu
 	// What the network has taken from this socket since it connected (on
 	// Node and in a page, what was handed to the platform's own queue, which
 	// outputBufferLength counts as still pending), for
-	// OutputProgressEvent.bytesTotal.
-	@:noCompletion private var __bytesSent:Float = 0;
+	// OutputProgressEvent.bytesTotal. 0.0, not 0, as in connect().
+	@:noCompletion private var __bytesSent:Float = 0.0;
+	// What has been read from the network since it connected (in a page,
+	// each message's payload, the page's WebSocket having taken its frame
+	// off), for a NetConnection's bytesReceived: an add a read pass.
+	@:noCompletion private var __bytesReceived:Float = 0.0;
 	// An OUTPUT_PROGRESS owed for bytes that moved; whether one is queued for
 	// the end of the pass, or being dispatched now. See __noteProgress.
 	@:noCompletion private var __progressOwed:Bool = false;
@@ -1233,6 +1237,7 @@ class Socket extends EventDispatcher implements IDataInput implements IDataOutpu
 		// 0.0, not 0: eval and neko keep a Float set from an Int an Int, and
 		// adding the Int byte counts to it wrapped bytesTotal negative at 2 GB.
 		__bytesSent = 0.0;
+		__bytesReceived = 0.0;
 		__progressOwed = false;
 
 		__input = new ByteArray();
@@ -2699,6 +2704,11 @@ class Socket extends EventDispatcher implements IDataInput implements IDataOutpu
 		return __bytesSent;
 	}
 
+	/** What has been read from the network since the connection opened. **/
+	@:noCompletion private function __receivedTotal():Float {
+		return __bytesReceived;
+	}
+
 	/**
 		What this side still holds, not yet handed to the system or to the
 		platform's queue: with __sentTotal, every byte written, each once.
@@ -3008,6 +3018,7 @@ class Socket extends EventDispatcher implements IDataInput implements IDataOutpu
 
 		var arrived:Int = __input.length - before;
 		if (arrived > 0) {
+			__bytesReceived += arrived;
 			__dispatchPooledSocketData(arrived, 0);
 			__checkInputLimit();
 		}
@@ -3024,6 +3035,7 @@ class Socket extends EventDispatcher implements IDataInput implements IDataOutpu
 		@:privateAccess (__input : ByteArrayData).__appendView(chunk);
 
 		if (chunk.length > 0) {
+			__bytesReceived += chunk.length;
 			__dispatchPooledSocketData(chunk.length, 0);
 			__checkInputLimit();
 		}
@@ -3508,6 +3520,7 @@ class Socket extends EventDispatcher implements IDataInput implements IDataOutpu
 		}
 
 		if (bLength > 0) {
+			__bytesReceived += bLength;
 			__touched = true;
 			if (!__holdingStorage) {
 				__holdStorage();

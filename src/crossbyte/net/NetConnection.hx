@@ -74,6 +74,23 @@ abstract NetConnection(NetConnectionBase) from NetConnectionBase to NetConnectio
 	public var inTimestamp(get, set):Float;
 	/** Timestamp of the most recent outbound payload, in uptime seconds. */
 	public var outTimestamp(get, set):Float;
+	/**
+		Every byte sent since the connection opened, as a running total,
+		CrossByte's own framing included where it frames (a WebSocket's frame
+		headers, local IPC's frame lengths); see
+		`NetConnectionBase.bytesSent` and `docs/limits.md` for each transport.
+		Sample it twice for a rate.
+	**/
+	public var bytesSent(get, never):Float;
+	/** Every byte received since the connection opened; see `bytesSent`. */
+	public var bytesReceived(get, never):Float;
+	/** How many messages were sent; see `NetConnectionBase.messagesSent`. */
+	public var messagesSent(get, never):Float;
+	/**
+		How many times `onData` was called: a message each over WebSocket,
+		local IPC and reliable UDP, an arrival each over TCP and in a page.
+	**/
+	public var messagesReceived(get, never):Float;
 	/** Called when incoming data is available. */
 	public var onData(get, set):ByteArrayInput->Void;
 	/** Called once, when the connection is over, with why; see the class notes. */
@@ -421,6 +438,22 @@ abstract NetConnection(NetConnectionBase) from NetConnectionBase to NetConnectio
 		return value;
 	}
 
+	@:noCompletion private inline function get_bytesSent():Float {
+		return this.bytesSent;
+	}
+
+	@:noCompletion private inline function get_bytesReceived():Float {
+		return this.bytesReceived;
+	}
+
+	@:noCompletion private inline function get_messagesSent():Float {
+		return this.messagesSent;
+	}
+
+	@:noCompletion private inline function get_messagesReceived():Float {
+		return this.messagesReceived;
+	}
+
 	@:noCompletion private inline function get_onData():ByteArrayInput->Void {
 		return (cast this : INetConnection).onData;
 	}
@@ -747,6 +780,22 @@ private class NetConnectionAdapter extends NetConnectionBase implements INetConn
 		outTimestamp = connection.outTimestamp;
 	}
 
+	override private function get_bytesSent():Float {
+		return __connection.bytesSent;
+	}
+
+	override private function get_bytesReceived():Float {
+		return __connection.bytesReceived;
+	}
+
+	override private function get_messagesSent():Float {
+		return __connection.messagesSent;
+	}
+
+	override private function get_messagesReceived():Float {
+		return __connection.messagesReceived;
+	}
+
 	/** What a local IPC connection holds for its peer; nothing anything else can say. **/
 	override public function __bytesQueued():Int {
 		#if !js
@@ -1039,6 +1088,20 @@ private class TCPConnection extends NetConnectionBase implements INetConnection 
 		return __socket.bytesPending;
 	}
 
+	/**
+		The socket's own count, kept for its progress events: what the
+		system took and what it still holds, so a send costs nothing more.
+		Of the socket's life, so a socket wrapped after it connected brings
+		what it sent before.
+	**/
+	override private function get_bytesSent():Float {
+		return __socket.__sentTotal() + __socket.__unsentOwn();
+	}
+
+	override private function get_bytesReceived():Float {
+		return __socket.__receivedTotal();
+	}
+
 	public function send(data:ByteArray):Void {
 		this.__writeBytes(data, 0, 0);
 		__sendWritten();
@@ -1200,6 +1263,7 @@ private class TCPConnection extends NetConnectionBase implements INetConnection 
 		#end
 		__socket.__output.writeBytes(bytes, offset, length);
 		outTimestamp = __uptime();
+		__messagesSent += 1.0;
 	}
 
 	/**
@@ -1214,6 +1278,7 @@ private class TCPConnection extends NetConnectionBase implements INetConnection 
 
 	@:noCompletion private inline function socket_onData(_e:ProgressEvent):Void {
 		inTimestamp = __uptime();
+		__messagesReceived += 1.0;
 		final input:ByteArrayInput = __socket.__input;
 		#if debug
 		try
@@ -1409,6 +1474,20 @@ private class RUDPConnection extends NetConnectionBase implements INetConnection
 		return __receiving;
 	}
 
+	// The messages' own bytes: the session's headers, acknowledgements,
+	// retransmissions and keepalives are its own, below this; see
+	// docs/limits.md.
+	@:noCompletion private var __bytesSent:Float = 0.0;
+	@:noCompletion private var __bytesReceived:Float = 0.0;
+
+	override private function get_bytesSent():Float {
+		return __bytesSent;
+	}
+
+	override private function get_bytesReceived():Float {
+		return __bytesReceived;
+	}
+
 	private function new(socket:ReliableDatagramSocket) {
 		protocol = RUDP;
 		__paces = true;
@@ -1429,6 +1508,8 @@ private class RUDPConnection extends NetConnectionBase implements INetConnection
 				__socket.flush();
 		}
 		outTimestamp = __uptime();
+		__bytesSent += data.length;
+		__messagesSent += 1.0;
 		__noteOutput();
 	}
 
@@ -1445,6 +1526,8 @@ private class RUDPConnection extends NetConnectionBase implements INetConnection
 		}
 		__socket.__send(data, 0, 0, delivery);
 		outTimestamp = __uptime();
+		__bytesSent += data.length;
+		__messagesSent += 1.0;
 		__noteOutput();
 	}
 
@@ -1458,6 +1541,8 @@ private class RUDPConnection extends NetConnectionBase implements INetConnection
 				__socket.flush();
 		}
 		outTimestamp = __uptime();
+		__bytesSent += length == 0 ? data.length - offset : length;
+		__messagesSent += 1.0;
 		__noteOutput();
 	}
 
@@ -1575,6 +1660,8 @@ private class RUDPConnection extends NetConnectionBase implements INetConnection
 
 	@:noCompletion private function socket_onDatagramData(event:DatagramSocketDataEvent):Void {
 		inTimestamp = __uptime();
+		__bytesReceived += event.data.length;
+		__messagesReceived += 1.0;
 		if (__borrowsInput) {
 			// A reader that keeps nothing (an RPCSession) reads the message
 			// where it lies: the copy below was most of what an RPC call over
@@ -1601,6 +1688,8 @@ private class RUDPConnection extends NetConnectionBase implements INetConnection
 	**/
 	@:noCompletion private function socket_onStreamData(_event:ProgressEvent):Void {
 		inTimestamp = __uptime();
+		__bytesReceived += _event.bytesLoaded;
+		__messagesReceived += 1.0;
 		final input:ByteArray = @:privateAccess __socket.__input;
 		if (input == null) {
 			return;
@@ -1824,10 +1913,24 @@ private class WSConnection extends NetConnectionBase implements INetConnection {
 		return __socket.bytesPending;
 	}
 
+	/**
+		The session's own counts, its frames' headers, its control frames
+		and its opening handshake included: what it has handed to the system
+		and still holds, and what it has read. A send costs nothing more.
+	**/
+	override private function get_bytesSent():Float {
+		return @:privateAccess (__socket.__sentTotal() + __socket.__unsentOwn());
+	}
+
+	override private function get_bytesReceived():Float {
+		return @:privateAccess __socket.__receivedTotal();
+	}
+
 	public function send(data:ByteArray):Void {
 		__socket.__writeBytes(data, 0, 0);
 		__socket.flush();
 		outTimestamp = __uptime();
+		__messagesSent += 1.0;
 		__noteOutput();
 	}
 
@@ -1836,6 +1939,7 @@ private class WSConnection extends NetConnectionBase implements INetConnection {
 		__socket.__writeBytes(data, offset, length);
 		__socket.flush();
 		outTimestamp = __uptime();
+		__messagesSent += 1.0;
 		__noteOutput();
 	}
 
@@ -1913,6 +2017,7 @@ private class WSConnection extends NetConnectionBase implements INetConnection {
 
 	@:noCompletion private inline function socket_onData(_e:ProgressEvent):Void {
 		inTimestamp = __uptime();
+		__messagesReceived += 1.0;
 		@:privateAccess __onData(__socket.__input);
 	}
 

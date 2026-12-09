@@ -20,11 +20,21 @@ class LoopbackConnection implements INetConnection {
 	public var protocol:Protocol = TCP;
 	public var inTimestamp(default, null):Float = 0;
 	public var outTimestamp(default, null):Float = 0;
+	// Running totals each way: what `send` was given and what reached
+	// `onData`, as CrossByte's own connections count them.
+	public var bytesSent(get, never):Float;
+	public var bytesReceived(get, never):Float;
+	public var messagesSent(get, never):Float;
+	public var messagesReceived(get, never):Float;
 	public var bufferInbound:Bool = false;
 
 	public var peer:LoopbackConnection;
 	@:noCompletion private var __pendingInputs:Array<ByteArray> = [];
 
+	private var __bytesSent:Float = 0.0;
+	private var __bytesReceived:Float = 0.0;
+	private var __messagesSent:Float = 0.0;
+	private var __messagesReceived:Float = 0.0;
 	private var __connected:Bool = true;
 	private var __readEnabled:Bool = false;
 	private var __onData:ByteArrayInput->Void = input -> {};
@@ -63,6 +73,8 @@ class LoopbackConnection implements INetConnection {
 		}
 
 		outTimestamp = uptime();
+		__bytesSent += data.length;
+		__messagesSent += 1.0;
 		// Copied before anything keeps it: what `send` is handed is valid only
 		// for the call, and the session writes its next frame over it.
 		var copy = new ByteArray();
@@ -105,6 +117,12 @@ class LoopbackConnection implements INetConnection {
 		if (!__readEnabled || !__connected) {
 			return;
 		}
+		__deliver(input);
+	}
+
+	private function __deliver(input:ByteArray):Void {
+		__bytesReceived += input.length;
+		__messagesReceived += 1.0;
 		__onData(input);
 	}
 
@@ -117,8 +135,24 @@ class LoopbackConnection implements INetConnection {
 		__pendingInputs = [];
 		for (input in pending) {
 			input.position = 0;
-			__onData(input);
+			__deliver(input);
 		}
+	}
+
+	private inline function get_bytesSent():Float {
+		return __bytesSent;
+	}
+
+	private inline function get_bytesReceived():Float {
+		return __bytesReceived;
+	}
+
+	private inline function get_messagesSent():Float {
+		return __messagesSent;
+	}
+
+	private inline function get_messagesReceived():Float {
+		return __messagesReceived;
 	}
 
 	private inline function get_remoteAddress():String {

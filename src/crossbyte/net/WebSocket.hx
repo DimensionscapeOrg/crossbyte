@@ -1446,6 +1446,11 @@ class WebSocket extends Socket {
 		return __webSocket == null ? super.__unsentOwn() : __webSocket.ownPending;
 	}
 
+	// Read by the session, frames whole.
+	@:noCompletion override private function __receivedTotal():Float {
+		return __webSocket == null ? super.__receivedTotal() : __webSocket.bytesReceived;
+	}
+
 	@:noCompletion private var __localHost:String = "";
 	@:noCompletion private var __localPortNumber:Int = 0;
 

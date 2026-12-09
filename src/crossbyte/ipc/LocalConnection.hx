@@ -177,6 +177,48 @@ class LocalConnection implements INetConnection implements CloseObservable imple
 	public var connectTimeout:Float = 5.0;
 	public var inTimestamp(default, null):Float = 0;
 	public var outTimestamp(default, null):Float = 0;
+	/**
+		Every byte sent since this object was made (a listener that takes
+		another client counts on), each message's four-byte
+		frame length included; see `NetConnectionBase.bytesSent`. Counted as
+		`send` hands a message over, under the lock it writes under, so
+		sends from several threads at once are each counted.
+	**/
+	public var bytesSent(get, never):Float;
+	/**
+		Every byte handed to `onData`, each message's four-byte frame length
+		included, counted as it is handed on: a message held while reads are
+		off counts once they are on, and one discarded by a close does not.
+	**/
+	public var bytesReceived(get, never):Float;
+	/** How many messages `send` has handed over. **/
+	public var messagesSent(get, never):Float;
+	/** How many messages `onData` has been handed. **/
+	public var messagesReceived(get, never):Float;
+
+	// Each frame's length, ahead of its payload.
+	@:noCompletion private static inline var FRAME_HEADER:Int = 4;
+
+	@:noCompletion private var __bytesSent:Float = 0.0;
+	@:noCompletion private var __bytesReceived:Float = 0.0;
+	@:noCompletion private var __messagesSent:Float = 0.0;
+	@:noCompletion private var __messagesReceived:Float = 0.0;
+
+	@:noCompletion private function get_bytesSent():Float {
+		return __bytesSent;
+	}
+
+	@:noCompletion private function get_bytesReceived():Float {
+		return __bytesReceived;
+	}
+
+	@:noCompletion private function get_messagesSent():Float {
+		return __messagesSent;
+	}
+
+	@:noCompletion private function get_messagesReceived():Float {
+		return __messagesReceived;
+	}
 
 	@:noCompletion private static inline var BUFFER_SIZE:Int = 4096;
 	// The most the reader takes from the channel in one pass.
@@ -416,6 +458,10 @@ class LocalConnection implements INetConnection implements CloseObservable imple
 			stuck = Reason.Overflow;
 		} else {
 			__frameOutput(data, length);
+			// Under the lock, so sends from several threads at once are
+			// each counted; with the frame's four-byte length.
+			__bytesSent += length + FRAME_HEADER;
+			__messagesSent += 1.0;
 			// On the runtime's own thread the pass's sends go together when
 			// it ends, in a write or a few; from any other, now.
 			if (!__holdForPass() && !__flushOutput(pipe)) {
@@ -1038,6 +1084,10 @@ class LocalConnection implements INetConnection implements CloseObservable imple
 						return;
 					}
 					payload.position = 0;
+					// As it is handed on, on the thread that runs the
+					// callbacks: with its frame's four-byte length.
+					__bytesReceived += payload.length + FRAME_HEADER;
+					__messagesReceived += 1.0;
 					__onData(payload);
 			}
 		} catch (error:Dynamic) {

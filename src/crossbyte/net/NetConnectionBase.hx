@@ -37,6 +37,79 @@ abstract class NetConnectionBase implements CloseObservable {
 	public var outTimestamp:Float = 0.0;
 
 	/**
+		Every byte this connection has handed to its transport since it
+		connected, CrossByte's own framing included where CrossByte frames:
+		see the table in `docs/limits.md`, "What a connection has sent and
+		received". It counts what is still waiting to go (`bytesPending`) as
+		well as what has gone.
+
+		A running total for the life of the connection, never reset, and
+		still readable once it has closed. A rate is two readings and a
+		subtraction:
+
+		```haxe
+		// Given connection:NetConnection, once a second.
+		final now = connection.bytesSent;
+		final perSecond = now - lastSent;
+		lastSent = now;
+		```
+
+		A `Float`, not an `Int`: it counts past 2 GB, exactly to 2^53 bytes,
+		and on every target it is a plain number that a read does not box.
+		Written by the thread that sends (the runtime's, unless the
+		application sends from another) and read from any; see the notes in
+		`docs/limits.md` for what a read from another thread sees.
+	**/
+	public var bytesSent(get, never):Float;
+
+	/**
+		Every byte this connection has taken from its transport since it
+		connected, CrossByte's own framing included where CrossByte frames;
+		see `bytesSent`, and the table in `docs/limits.md`. Written on the
+		connection's runtime, as the bytes arrive.
+	**/
+	public var bytesReceived(get, never):Float;
+
+	/**
+		How many times `send` (or a send of part of a buffer, as an
+		`RPCSession` sends a large answer in pieces) handed this connection a
+		message. A `Float`, as `bytesSent` is.
+	**/
+	public var messagesSent(get, never):Float;
+
+	/**
+		How many times this connection called `onData`: once a message over
+		WebSocket, local IPC and reliable UDP, and once an arrival over TCP,
+		which keeps no message boundaries, so it says how often the reader
+		was called and not how many sends the peer made. A connection in a
+		page counts arrivals too: its `Socket` is a stream, which sends what
+		a pass wrote as one WebSocket message. A `Float`, as `bytesSent` is.
+	**/
+	public var messagesReceived(get, never):Float;
+
+	// Two adds a message: one where it is sent, one where it is handed on.
+	// What bytes a transport counts it keeps itself, where its socket does
+	// already, or in a field of its own; see each transport's getters.
+	@:noCompletion private var __messagesSent:Float = 0.0;
+	@:noCompletion private var __messagesReceived:Float = 0.0;
+
+	@:noCompletion private function get_bytesSent():Float {
+		return 0.0;
+	}
+
+	@:noCompletion private function get_bytesReceived():Float {
+		return 0.0;
+	}
+
+	@:noCompletion private function get_messagesSent():Float {
+		return __messagesSent;
+	}
+
+	@:noCompletion private function get_messagesReceived():Float {
+		return __messagesReceived;
+	}
+
+	/**
 		The bytes sent on this connection that have not gone yet: over TCP and
 		WebSocket what waits in the socket's output buffer (on Node, Node's
 		queue too), over reliable UDP what the congestion window holds back,

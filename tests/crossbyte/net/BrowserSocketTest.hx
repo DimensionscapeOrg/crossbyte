@@ -142,6 +142,54 @@ class BrowserSocketTest extends utest.Test {
 	}
 
 	/**
+		A `NetConnection` over a page's socket counts the payload each way:
+		the page's WebSocket frames it, out of the page's sight, so no frame
+		header is in them. The socket is a stream, as over TCP, and sends
+		what a pass wrote as one message, so `messagesReceived` counts
+		arrivals, not the sends.
+	**/
+	@:timeout(15000)
+	public function testANetConnectionInAPageCountsItsMessages(async:Async):Void {
+		var port:Null<Int> = Std.parseInt(js.Browser.location.port);
+		if (port == null || port <= 0) {
+			Assert.warn("the page was not served by ci/browser/run.js, so there is no echo endpoint to reach");
+			async.done();
+			return;
+		}
+
+		var messages:Array<String> = ["one", "three", "seventeen"];
+		var heard:String = "";
+		var failure:String = null;
+		var socket = new Socket();
+		var connection:NetConnection = NetConnection.fromSocket(socket);
+		connection.onData = input -> heard += input.readUtfBytes(input.bytesAvailable);
+		connection.onError = reason -> failure = Std.string(reason);
+		connection.onReady = function() {
+			for (message in messages) {
+				var bytes = new crossbyte.io.ByteArray();
+				bytes.writeUtfBytes(message);
+				bytes.position = 0;
+				connection.send(bytes);
+			}
+		};
+		connection.readEnabled = true;
+		socket.connect(js.Browser.location.hostname + "/" + ECHO_PATH, port);
+
+		var total:Int = messages.join("").length;
+		NetPump.until(() -> heard.length >= total || failure != null, 5.0, function(_) {
+			Assert.isNull(failure, "the connection failed: " + failure);
+			Assert.equals(messages.join(""), heard);
+			Assert.equals(total * 1.0, connection.bytesSent);
+			Assert.equals(total * 1.0, connection.bytesReceived);
+			Assert.equals(3.0, connection.messagesSent);
+			Assert.isTrue(connection.messagesReceived >= 1 && connection.messagesReceived <= 3, "arrivals: " + connection.messagesReceived);
+			try connection.close() catch (_:Dynamic) {}
+			Assert.equals(total * 1.0, connection.bytesReceived, "closing lost the total");
+			async.done();
+		});
+	}
+
+	/**
 		A `NetConnection` over a page's socket is not `connected` inside its
 		`onClose`, whether it closed itself or the server closed it, as
 		natively: it read `true` there.
