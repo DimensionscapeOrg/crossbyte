@@ -165,6 +165,58 @@ if (!behind) {
 Over TCP the marks are checked once a pass's sends have gone to the system, so a burst the system takes whole is not a
 backlog; over WebSocket, reliable UDP and local IPC as each send returns. With no marks set a send costs nothing more.
 
+### What a connection has sent and received
+
+Every connection keeps running totals: `bytesSent`, `bytesReceived`, `messagesSent` and `messagesReceived`, on
+`NetConnection` and `INetConnection` alike. They start at 0 when it connects, only go up, and can still be read once
+it has closed. A rate is two readings and a subtraction, which is what a server setting a client's data budget, its
+send rate or how much of a crowd it sends does:
+
+```haxe
+// Given connection:crossbyte.net.NetConnection, read once a second.
+final sent = connection.bytesSent;
+final perSecond = sent - lastSent;
+lastSent = sent;
+```
+
+The bytes are what CrossByte hands to the transport below it and takes from it, with CrossByte's own framing where
+CrossByte frames. What goes over the air adds what is below that:
+
+| Transport | Counted | Not counted, and roughly what it adds |
+|---|---|---|
+| `tcp://` | the bytes sent and read | TCP and IP headers: 40 bytes or more a segment, and the acknowledgements |
+| `tls://` | the plaintext, as `tcp://` | TLS records (22 bytes a record of up to 16 KB with TLS 1.3, 29 with 1.2), the handshake, TCP and IP |
+| `ws://`, `wss://` natively and on Node | every frame whole: its 2 to 14 byte header (a client adds a 4-byte mask), ping, pong and close frames, and the opening handshake | for `wss://` TLS records, then TCP and IP |
+| `ws://`, `wss://` in a page | each message's payload | the page's WebSocket frames them itself: 2 to 14 bytes a message, a 4-byte mask on what the page sends, the handshake, TLS, TCP and IP |
+| `rudp://` | each message's payload | the session's own: 11 bytes a frame (a frame carries up to 1,200 bytes of a message), acknowledgements, retransmissions, keepalives and the join; 21 bytes a datagram when sealed; 28 bytes of UDP and IPv4 a datagram |
+| `local://` | each message with its 4-byte length | nothing: it does not leave the machine |
+
+`messagesSent` counts the sends a connection was handed (an `RPCSession` sending a large answer in pieces makes one
+a piece). `messagesReceived` counts the calls to `onData`: a message each over WebSocket, reliable UDP and local IPC,
+an arrival each over TCP, which has no messages, so there it says how often the reader was called and not how many
+sends the peer made. A connection in a page is a `Socket`, a stream like TCP's that sends what a pass wrote as one
+WebSocket message, and counts arrivals too. Control frames are not messages.
+
+A connection made around a transport that was already connected (`NetConnection.fromSocket`, `fromWebSocket`)
+counts its bytes from when the transport connected, since the socket keeps them; a `NetConnection` wrapping a
+`LocalConnection` or a connection of the application's own says what that connection says. An `RPCSession` counts
+nothing of its own: its frames are counted once, by its connection. A connection of the application's own
+implementing `INetConnection` returns what it can count, or 0.
+
+The totals are `Float`s: exact to 2^53, so they do not wrap at 2 GB as an `Int` would, and on no target does reading
+or adding to one box it. They are written by the thread that sends or receives: arrivals always on the connection's
+runtime, sends on the runtime unless the application sends from another thread (local IPC counts its sends under its
+own lock, so sends from several threads are each counted). A read from another thread sees a recent value, not
+necessarily the latest, and on a 32-bit system can see a torn one; for an exact reading, read on the runtime, or
+`post` there to read.
+
+They cost nothing to have, measured: over TCP and WebSocket the bytes sent were already counted by the socket for its
+progress events, and each message adds one addition where it is sent and one where it is handed on, under a
+nanosecond each. On loopback, natively and on Node, with 32-byte and 64 KB messages over TCP, WebSocket and local
+IPC, the difference with and without them was smaller than the difference between two runs of the same build. A
+connection holds 16 bytes more for its message counts; a socket and a WebSocket session 8 more for what they have
+read; a reliable UDP connection 16 more for its bytes, and a `LocalConnection` 32 for all four.
+
 ### What a connection holds
 
 An idle connection a `ServerSocket` accepted, with a listener for what arrives, holds about 1.3 KB of heap natively

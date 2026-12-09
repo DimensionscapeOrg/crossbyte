@@ -66,6 +66,37 @@ All notable changes to CrossByte will be documented in this file.
   before the `upgrade` hook is asked; its arrival is not held to
   `maxPendingHandshakesPerAddress` either. A peer that is not trusted is
   counted as it is accepted, its forwarded headers not believed.
+- Every connection keeps running totals of what it has sent and
+  received: `bytesSent`, `bytesReceived`, `messagesSent` and
+  `messagesReceived`, on `NetConnection`, `INetConnection` and
+  `LocalConnection`, as `Float`s (exact past 2 GB, never boxed). A rate
+  is two readings a moment apart. The bytes are what CrossByte hands to
+  its transport and takes from it, with its own framing where it frames:
+  over TCP and TLS the bytes sent and read (TLS's records not included),
+  over a WebSocket natively and on Node every frame whole with the
+  opening handshake, in a page each message's payload, over reliable
+  UDP each message's payload (the session's headers, acknowledgements
+  and retransmissions not included), over local IPC each message with
+  its four-byte length. `messagesReceived` counts calls to `onData`,
+  which over TCP and in a page are arrivals rather than the peer's
+  sends. An
+  `RPCSession` counts nothing of its own. `docs/limits.md` has the table
+  of what each transport counts, what it leaves out and roughly what that
+  adds, and what a read from another thread sees. They are always on:
+  measured with and without them, natively and on Node, the difference
+  was inside the spread between runs of one build; a message costs an
+  addition where it is sent and one where it is handed on, and TCP and
+  WebSocket bytes sent were already counted by the socket.
+
+### Changed
+
+#### Networking
+
+- `INetConnection` declares `bytesSent`, `bytesReceived`, `messagesSent`
+  and `messagesReceived` (`(get, never)`), so a connection of the
+  application's own implementing it needs the four getters: returning
+  `0.0` is enough for one that does not count. One that extends
+  `NetConnectionBase` has them already.
 
 ### Fixed
 
