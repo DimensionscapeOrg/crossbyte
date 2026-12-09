@@ -48,7 +48,8 @@ abstract class NetConnectionBase implements CloseObservable {
 		subtraction:
 
 		```haxe
-		// Given connection:NetConnection, once a second.
+		// Given connection:NetConnection, lastSent:Float.
+		// Once a second:
 		final now = connection.bytesSent;
 		final perSecond = now - lastSent;
 		lastSent = now;

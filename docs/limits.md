@@ -173,7 +173,8 @@ it has closed. A rate is two readings and a subtraction, which is what a server 
 send rate or how much of a crowd it sends does:
 
 ```haxe
-// Given connection:crossbyte.net.NetConnection, read once a second.
+// Given connection:crossbyte.net.NetConnection, lastSent:Float.
+// Once a second:
 final sent = connection.bytesSent;
 final perSecond = sent - lastSent;
 lastSent = sent;
