@@ -17,7 +17,7 @@ import sys.io.Process;
 #if cpp
 #if windows
 @:access(crossbyte._internal.native.sys.win.WinNativeSystem)
-#elseif linux
+#elseif (linux || android)
 @:access(crossbyte._internal.native.sys.linux.LinuxNativeSystem)
 #elseif (mac || macos)
 @:access(crossbyte._internal.native.sys.mac.MacNativeSystem)

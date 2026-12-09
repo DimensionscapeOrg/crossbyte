@@ -19,7 +19,12 @@ class NetTestClockTest extends utest.Test {
 	public function testNoNetworkTestWaitsByTheTimeOfDay():Void {
 		var root:Null<String> = __testRoot();
 		if (root == null) {
+			#if android
+			// A device has the program, not the repository: the audit of the tests runs on the host's builds.
+			Assert.warn("no source tree on an Android device; this audit runs on the host");
+			#else
 			Assert.fail("could not find tests/crossbyte/net above " + Sys.getCwd());
+			#end
 			return;
 		}
 

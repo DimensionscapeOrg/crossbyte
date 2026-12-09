@@ -219,6 +219,23 @@ class ServerSocketAcceptBackoffTest extends utest.Test {
 			for (_ in 0...4) {
 				clients.push(new sys.net.Socket());
 			}
+			// The clients connect first, while the server's runtime is held
+			// in a task, so their connections wait in the kernel's queue with
+			// nobody accepting; the limit is lowered after. Connecting once no
+			// descriptor is left fails on Android, whose connect() asks netd to
+			// mark the socket over a socket of its own.
+			var hold:Lock = new Lock();
+			var held:Lock = new Lock();
+			if (child.post(() -> {
+				held.release();
+				hold.wait(10.0);
+			}) && held.wait(5.0)) {
+				try {
+					for (client in clients) {
+						client.connect(new sys.net.Host("127.0.0.1"), port);
+					}
+				} catch (_:Dynamic) {}
+			}
 			var open:Int = __openDescriptors();
 			// Less the one the directory listing itself held while it counted.
 			lowered = open > 1 && crossbyte._internal.socket.NativeSocketOptions.setDescriptorLimit(open - 1);
@@ -239,11 +256,7 @@ class ServerSocketAcceptBackoffTest extends utest.Test {
 						ballast.push(filler);
 					}
 				} catch (_:Dynamic) {}
-				try {
-					for (client in clients) {
-						client.connect(new sys.net.Host("127.0.0.1"), port);
-					}
-				} catch (_:Dynamic) {}
+				hold.release();
 				__waitFor(() -> server.acceptFailures > 0, 3.0);
 				var cpuBefore:Float = Sys.cpuTime();
 				var before:Float = server.acceptFailures;
@@ -258,6 +271,7 @@ class ServerSocketAcceptBackoffTest extends utest.Test {
 				__waitFor(() -> accepted >= 1, 3.0);
 				#end
 			}
+			hold.release();
 		}
 
 		crossbyte._internal.socket.NativeSocketOptions.setDescriptorLimit(original);

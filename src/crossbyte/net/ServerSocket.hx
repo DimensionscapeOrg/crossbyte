@@ -1834,7 +1834,7 @@ class ServerSocket extends EventDispatcher implements crossbyte._internal.socket
 
 	/** Why `reusePort` cannot be had here, or null where it can. **/
 	@:noCompletion private static function __reusePortRefusal():Null<String> {
-		#if (cpp && linux)
+		#if (cpp && (linux || android))
 		return null;
 		#elseif (java || jvm)
 		return crossbyte.net._internal.ReusePort.jvmRefusal();

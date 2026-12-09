@@ -4,7 +4,7 @@ class NativeSystem {
 	public static inline function getProcessorCount():Int {
 		#if windows
 		return crossbyte._internal.native.sys.win.WinNativeSystem.getProcessorCount();
-		#elseif linux
+		#elseif (linux || android)
 		return crossbyte._internal.native.sys.linux.LinuxNativeSystem.getProcessorCount();
 		#elseif (mac || macos)
 		return crossbyte._internal.native.sys.mac.MacNativeSystem.getProcessorCount();
@@ -16,7 +16,7 @@ class NativeSystem {
 	public static inline function getProcessAffinity():Array<Bool> {
 		#if windows
 		return crossbyte._internal.native.sys.win.WinNativeSystem.getProcessAffinity();
-		#elseif linux
+		#elseif (linux || android)
 		return crossbyte._internal.native.sys.linux.LinuxNativeSystem.getProcessAffinity();
 		#elseif (mac || macos)
 		return crossbyte._internal.native.sys.mac.MacNativeSystem.getProcessAffinity();
@@ -28,7 +28,7 @@ class NativeSystem {
 	public static inline function setProcessAffinity(index:Int, value:Bool):Bool {
 		#if windows
 		return crossbyte._internal.native.sys.win.WinNativeSystem.setProcessAffinity(index, value);
-		#elseif linux
+		#elseif (linux || android)
 		return crossbyte._internal.native.sys.linux.LinuxNativeSystem.setProcessAffinity(index, value);
 		#elseif (mac || macos)
 		return crossbyte._internal.native.sys.mac.MacNativeSystem.setProcessAffinity(index, value);
@@ -40,7 +40,7 @@ class NativeSystem {
 	public static inline function hasProcessAffinity(index:Int):Bool {
 		#if windows
 		return crossbyte._internal.native.sys.win.WinNativeSystem.hasProcessAffinity(index);
-		#elseif linux
+		#elseif (linux || android)
 		return crossbyte._internal.native.sys.linux.LinuxNativeSystem.hasProcessAffinity(index);
 		#elseif (mac || macos)
 		return crossbyte._internal.native.sys.mac.MacNativeSystem.hasProcessAffinity(index);
@@ -52,7 +52,7 @@ class NativeSystem {
 	public static inline function getDeviceId():Null<String> {
 		#if windows
 		return crossbyte._internal.native.sys.win.WinNativeSystem.getDeviceId();
-		#elseif linux
+		#elseif (linux || android)
 		return crossbyte._internal.native.sys.linux.LinuxNativeSystem.getDeviceId();
 		#elseif (mac || macos)
 		return crossbyte._internal.native.sys.mac.MacNativeSystem.getDeviceId();

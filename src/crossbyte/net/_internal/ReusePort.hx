@@ -26,7 +26,7 @@ class ReusePort {
 		@throws IllegalOperationError Where there is no such option.
 	**/
 	public static function bind(socket:Socket, host:Host, port:Int):Void {
-		#if (cpp && linux)
+		#if (cpp && (linux || android))
 		var ipv6:haxe.io.BytesData = host.ip == 0 && host.host != "0.0.0.0" ? Reflect.field(host, "ipv6") : null;
 		if (ipv6 != null && !Std.isOfType(socket, sys.ssl.Socket)) {
 			// The socket's bind() makes a new IPv6 socket for an IPv6 address,
@@ -103,7 +103,7 @@ class ReusePort {
 		#end
 	}
 
-	#if (cpp && linux)
+	#if (cpp && (linux || android))
 	@:noCompletion private static function __set(socket:Socket):Void {
 		var failure:Null<String> = NativeReusePort.set(socket.__s);
 		if (failure != null) {

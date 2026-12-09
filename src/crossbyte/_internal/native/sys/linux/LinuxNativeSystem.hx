@@ -5,6 +5,8 @@ package crossbyte._internal.native.sys.linux;
  * @author Christopher Speciale
  */
 @:cppInclude("sched.h")
+// sysconf: glibc's sched.h brings it in, and Android's does not.
+@:cppInclude("unistd.h")
 class LinuxNativeSystem {
 	public static function getProcessorCount():Int {
 		var cores:Int = untyped __cpp__("sysconf(_SC_NPROCESSORS_ONLN);");

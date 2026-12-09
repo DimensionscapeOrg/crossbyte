@@ -69,7 +69,12 @@ class ClockTest extends utest.Test {
 	public function testNothingThatWaitsReadsTheTimeOfDay():Void {
 		var root = __sourceRoot();
 		if (root == null) {
+			#if android
+			// A device has the program, not the repository: the audit of the sources runs on the host's builds.
+			Assert.warn("no source tree on an Android device; this audit runs on the host");
+			#else
 			Assert.fail("could not find src/crossbyte above " + Sys.getCwd());
+			#end
 			return;
 		}
 
@@ -91,7 +96,12 @@ class ClockTest extends utest.Test {
 	public function testNoTestWaitsByTheTimeOfDay():Void {
 		var root = __sourceRoot();
 		if (root == null) {
+			#if android
+			// A device has the program, not the repository: the audit of the sources runs on the host's builds.
+			Assert.warn("no source tree on an Android device; this audit runs on the host");
+			#else
 			Assert.fail("could not find src/crossbyte above " + Sys.getCwd());
+			#end
 			return;
 		}
 

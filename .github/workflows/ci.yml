@@ -689,6 +689,53 @@ jobs:
           fi
           exit $rc
 
+  # Android has no device here: this builds the suite an emulator runs
+  # (tests/AndroidTestMain.hx, run with adb shell as docs/targets.md says),
+  # for the x86_64 ABI an emulator takes and arm64 a phone does, so code
+  # bionic lacks (statx, futimes, shm_open below their API levels) fails the
+  # build rather than a device. The runner's NDK is the latest Ubuntu has.
+  android-build:
+    name: Core | Android Build (${{ matrix.abi }})
+    needs: select
+    if: ${{ needs.select.outputs.cpp_mode != 'none' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: x86_64
+            hxml: ci/android-tests.hxml
+          - abi: arm64
+            hxml: ci/android-tests-arm64.hxml
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Haxe
+        uses: krdlab/setup-haxe@v2
+        with:
+          haxe-version: ${{ env.HAXE_VERSION }}
+
+      - name: Install Haxe libraries
+        uses: ./.github/actions/haxelibs
+
+      - name: Install hxcpp
+        uses: ./.github/actions/hxcpp
+        with:
+          repository: ${{ env.HXCPP_REPO }}
+          ref: ${{ env.HXCPP_REF }}
+
+      - name: Build the Android suite
+        run: |
+          set -euo pipefail
+          trap 'echo "::error::Exit code $? from: $BASH_COMMAND"' ERR
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
+          haxe ${{ matrix.hxml }}
+
   postgres:
     name: Data | Postgres
     runs-on: ubuntu-latest

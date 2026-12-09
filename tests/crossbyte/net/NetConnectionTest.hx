@@ -96,6 +96,16 @@ class NetConnectionTest extends utest.Test {
 		#if !cpp
 		Assert.pass();
 		return;
+		#elseif android
+		// No LocalConnection on Android: a local:// connection is refused,
+		// and says why, rather than failing somewhere further along.
+		try {
+			new NetConnection("local://__crossbyte_netconnection_local_android");
+			Assert.fail("local:// was taken on Android");
+		} catch (e:crossbyte.errors.IllegalOperationError) {
+			Assert.isTrue(e.message.indexOf("Android") >= 0, "the refusal does not name Android: " + e.message);
+		}
+		return;
 		#end
 
 		var name = '__crossbyte_netconnection_local_${Std.int(Sys.time() * 1000)}_${Std.random(1000000)}'; // time of day: a name no other run has used
