@@ -491,14 +491,22 @@ jobs:
           # clone of it shares.
           STAMP="$(TZ=UTC git -C "$HXCPP_DIR" log -1 --format=%cd --date=format-local:%Y%m%d%H%M.%S)"
           find "$HXCPP_DIR/include" -type f -exec env TZ=UTC touch -t "$STAMP" {} +
+          # And on the runner's image: the precompiled header also records the
+          # system headers it read, the SDK's among them, and an image built
+          # anew stamps them afresh even with the same Xcode, so a cache from
+          # the image before is refused the same way. Images roll out over
+          # days, so a run can land on either. ImageOS and ImageVersion are
+          # GitHub's; elsewhere the key says so.
+          RUNNER_IMAGE="${ImageOS:-unknown}-${ImageVersion:-unknown}"
+          echo "RUNNER_IMAGE=$RUNNER_IMAGE" >> "$GITHUB_ENV"
 
       - name: Restore the compiler cache
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/hxcpp-cache
-          key: hxcpp-posix-cryptosys-stamped-${{ matrix.os }}-${{ env.HXCPP_SHA }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: hxcpp-posix-cryptosys-stamped-${{ matrix.os }}-${{ env.RUNNER_IMAGE }}-${{ env.HXCPP_SHA }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            hxcpp-posix-cryptosys-stamped-${{ matrix.os }}-${{ env.HXCPP_SHA }}-
+            hxcpp-posix-cryptosys-stamped-${{ matrix.os }}-${{ env.RUNNER_IMAGE }}-${{ env.HXCPP_SHA }}-
 
       - name: Build crypto suite
         run: haxe ci/posix-crypto-tests.hxml
@@ -585,14 +593,22 @@ jobs:
           # clone of it shares.
           STAMP="$(TZ=UTC git -C "$HXCPP_DIR" log -1 --format=%cd --date=format-local:%Y%m%d%H%M.%S)"
           find "$HXCPP_DIR/include" -type f -exec env TZ=UTC touch -t "$STAMP" {} +
+          # And on the runner's image: the precompiled header also records the
+          # system headers it read, the SDK's among them, and an image built
+          # anew stamps them afresh even with the same Xcode, so a cache from
+          # the image before is refused the same way. Images roll out over
+          # days, so a run can land on either. ImageOS and ImageVersion are
+          # GitHub's; elsewhere the key says so.
+          RUNNER_IMAGE="${ImageOS:-unknown}-${ImageVersion:-unknown}"
+          echo "RUNNER_IMAGE=$RUNNER_IMAGE" >> "$GITHUB_ENV"
 
       - name: Restore the compiler cache
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/hxcpp-cache
-          key: hxcpp-posix-native-stamped-${{ matrix.os }}-${{ env.HXCPP_SHA }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: hxcpp-posix-native-stamped-${{ matrix.os }}-${{ env.RUNNER_IMAGE }}-${{ env.HXCPP_SHA }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            hxcpp-posix-native-stamped-${{ matrix.os }}-${{ env.HXCPP_SHA }}-
+            hxcpp-posix-native-stamped-${{ matrix.os }}-${{ env.RUNNER_IMAGE }}-${{ env.HXCPP_SHA }}-
 
       - name: Type-check a final build
         run: haxe ci/posix-native-tests.hxml -D final --no-output
