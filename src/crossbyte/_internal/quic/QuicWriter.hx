@@ -59,6 +59,15 @@ final class QuicWriter {
 		}
 	}
 
+	public function u24(value:Int):Void {
+		if (__room(3)) {
+			bytes.set(position, (value >>> 16) & 0xff);
+			bytes.set(position + 1, (value >>> 8) & 0xff);
+			bytes.set(position + 2, value & 0xff);
+			position += 3;
+		}
+	}
+
 	/** The low 32 bits of `value`, most significant first. **/
 	public function u32(value:Int):Void {
 		if (__room(4)) {

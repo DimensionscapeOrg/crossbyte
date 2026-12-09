@@ -1,7 +1,7 @@
 <xml>
-	<!-- Included by NativeQuicCrypto alone today; the pragma keeps a second
-	     includer from handing the group to the linker twice, which GNU ld
-	     refuses and MSVC only warns about. -->
+	<!-- Included by both NativeQuicCrypto and NativeQuicTls: without the
+	     pragma the target below runs once for each, and the group goes to the
+	     linker twice, which GNU ld refuses and MSVC only warns about. -->
 	<pragma once="true"/>
 
 	<!-- Pulls in hxcpp's own mbedTLS build, which puts the mbedtls_* symbols
@@ -18,11 +18,16 @@
 		<file name="${this_dir}/NativeQuicCrypto.cpp">
 			<depend name="${this_dir}/NativeQuicCrypto.h"/>
 		</file>
+		<file name="${this_dir}/NativeQuicTls.cpp">
+			<depend name="${this_dir}/NativeQuicTls.h"/>
+		</file>
 	</files>
 
 	<target id="haxe">
 		<files id="crossbyte-quic-crypto-native"/>
 		<!-- hxcpp_ssl is not listed: the ssl Build.xml above adds it to this
 		     target already, and naming it twice links SSL.obj twice. -->
+		<!-- BCryptGenRandom, for NativeQuicTls's key shares and signatures. -->
+		<lib name="bcrypt.lib" if="windows" unless="static_link"/>
 	</target>
 </xml>

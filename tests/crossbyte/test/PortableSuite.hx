@@ -38,6 +38,9 @@ class PortableSuite {
 		// browser has no synchronous crypto, and says so.
 		runner.addCase(new crossbyte._internal.quic.QuicWireTest());
 		runner.addCase(new crossbyte._internal.quic.QuicPacketProtectionTest());
+		runner.addCase(new crossbyte._internal.quic.tls.QuicTlsCodecTest());
+		runner.addCase(new crossbyte._internal.quic.tls.QuicTlsKeyScheduleTest());
+		runner.addCase(new crossbyte._internal.quic.tls.QuicTlsHandshakeTest());
 		// The class exists everywhere and generates only on native, so the
 		// cases here assert on both sides of that: a target without mbedTLS
 		// has to say so rather than fail somewhere further along.

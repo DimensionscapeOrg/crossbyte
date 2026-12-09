@@ -66,6 +66,17 @@ final class QuicReader {
 		return (bytes.get(p) << 8) | bytes.get(p + 1);
 	}
 
+	public function u24():Int {
+		if (limit - position < 3) {
+			failed = true;
+			position = limit;
+			return 0;
+		}
+		var p:Int = position;
+		position += 3;
+		return (bytes.get(p) << 16) | (bytes.get(p + 1) << 8) | bytes.get(p + 2);
+	}
+
 	/** Four bytes as a 32-bit pattern: negative where the top bit is set, as a version number may be. **/
 	public function u32():Int {
 		if (limit - position < 4) {

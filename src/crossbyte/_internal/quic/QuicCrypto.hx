@@ -137,8 +137,15 @@ final class QuicCrypto {
 		return __node;
 	}
 
-	/** A `Buffer` over `length` bytes of `bytes` from `offset`: a view, nothing copied. **/
-	@:noCompletion public static inline function view(bytes:Bytes, offset:Int, length:Int):Dynamic {
+	/**
+		A `Buffer` over `length` bytes of `bytes` from `offset`: a view, nothing
+		copied.
+
+		Not inline: an inlined argument makes Haxe hoist the method of a call
+		such as `createHash(...).update(view(...))` into a variable and call it
+		without its object, which Node's Hash refuses.
+	**/
+	@:noCompletion public static function view(bytes:Bytes, offset:Int, length:Int):Dynamic {
 		var array:js.lib.Uint8Array = @:privateAccess bytes.b;
 		return js.Syntax.code("Buffer.from({0}.buffer, {0}.byteOffset + {1}, {2})", array, offset, length);
 	}

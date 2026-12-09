@@ -344,6 +344,9 @@ class TestSuites {
 		// is supported (natively, Node, the jvm). Also in PortableSuite.
 		runner.addCase(new crossbyte._internal.quic.QuicWireTest());
 		runner.addCase(new crossbyte._internal.quic.QuicPacketProtectionTest());
+		runner.addCase(new crossbyte._internal.quic.tls.QuicTlsCodecTest());
+		runner.addCase(new crossbyte._internal.quic.tls.QuicTlsKeyScheduleTest());
+		runner.addCase(new crossbyte._internal.quic.tls.QuicTlsHandshakeTest());
 		runner.addCase(new crossbyte.net.rtc.SctpAssociationTest());
 		runner.addCase(new crossbyte.net.rtc.SctpDataTransferTest());
 		// Beside it for the reason the WebSocket wire fuzzer sits beside the
