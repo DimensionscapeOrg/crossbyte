@@ -31,6 +31,19 @@ final class QuicTlsClientConfig {
 
 	public function new() {}
 
+	/** A copy carrying `transportParameters`. **/
+	public function withTransportParameters(parameters:Bytes):QuicTlsClientConfig {
+		var copy:QuicTlsClientConfig = new QuicTlsClientConfig();
+		copy.serverName = serverName;
+		copy.alpn = alpn;
+		copy.verifyPeer = verifyPeer;
+		copy.trustedRoots = trustedRoots;
+		copy.cipherSuites = cipherSuites;
+		copy.offeredGroups = offeredGroups;
+		copy.transportParameters = parameters;
+		return copy;
+	}
+
 	public function groups():Array<Int> {
 		var supported:Array<Int> = TlsNamedGroup.supported();
 		if (offeredGroups == null) {

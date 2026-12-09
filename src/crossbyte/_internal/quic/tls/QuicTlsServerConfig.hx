@@ -39,6 +39,16 @@ final class QuicTlsServerConfig {
 		return [for (g in acceptedGroups) if (supported.indexOf(g) >= 0) g];
 	}
 
+	/** A copy carrying `transportParameters`: each connection declares its own, on one shared configuration. **/
+	public function withTransportParameters(parameters:Bytes):QuicTlsServerConfig {
+		var copy:QuicTlsServerConfig = new QuicTlsServerConfig(certificateChain, signer);
+		copy.alpn = alpn;
+		copy.cipherSuites = cipherSuites;
+		copy.acceptedGroups = acceptedGroups;
+		copy.transportParameters = parameters;
+		return copy;
+	}
+
 	/** The server's most preferred protocol the client also offered, or null when they share none. **/
 	public function chooseProtocol(offered:Array<String>):Null<String> {
 		for (p in alpn) {

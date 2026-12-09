@@ -347,6 +347,7 @@ class TestSuites {
 		runner.addCase(new crossbyte._internal.quic.tls.QuicTlsCodecTest());
 		runner.addCase(new crossbyte._internal.quic.tls.QuicTlsKeyScheduleTest());
 		runner.addCase(new crossbyte._internal.quic.tls.QuicTlsHandshakeTest());
+		runner.addCase(new crossbyte._internal.quic.QuicConnectionTest());
 		runner.addCase(new crossbyte.net.rtc.SctpAssociationTest());
 		runner.addCase(new crossbyte.net.rtc.SctpDataTransferTest());
 		// Beside it for the reason the WebSocket wire fuzzer sits beside the
