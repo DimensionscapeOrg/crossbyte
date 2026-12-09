@@ -2240,6 +2240,90 @@ class HTTPServerH2Test extends utest.Test {
 		});
 	}
 
+	/**
+		A `multipart/form-data` upload read part by part over HTTP/2: a part
+		stopped in the middle of a frame has the rest kept, and on `resume`
+		every part arrives whole, nothing counted once it has.
+	**/
+	public function testAMultipartUploadIsReadPartByPart(async:Async):Void {
+		var form:Null<MultipartReader> = null;
+		var seen:Array<String> = [];
+		var fileBytes:Int = 0;
+		var fileSum:Int = 0;
+		var stopped:Bool = false;
+		var file:Bytes = Bytes.alloc(300 * 1024);
+		var expected:Int = 0;
+		for (i in 0...file.length) {
+			file.set(i, i % 253);
+			expected = (expected + (i % 253)) & 0xFFFFFF;
+		}
+		var session = new H2Session(config -> {
+			config.maxRequestBodySize = 1024 * 1024;
+			config.onRequestHead = handler -> {
+				form = new MultipartReader(handler);
+				form.onPart = part -> {
+					seen.push(part.name);
+					part.onData = (data, offset, length) -> {
+						if (part.isFile) {
+							for (i in 0...length) {
+								fileSum = (fileSum + data[offset + i]) & 0xFFFFFF;
+							}
+							fileBytes += length;
+							return true;
+						}
+						seen.push(part.name + "=" + MultipartFormTest.text(data, offset, length));
+						if (!stopped) {
+							stopped = true;
+							return false;
+						}
+						return true;
+					};
+				};
+				form.onEnd = () -> handler.respond(200, "text/plain", "got " + fileBytes);
+				return true;
+			};
+			config.middleware.push(function(_:HTTPRequestHandler, _:?Dynamic->Void):Void {});
+		});
+
+		var open:Bytes = MultipartFormTest.bytes('--zz\r\nContent-Disposition: form-data; name="note"\r\n\r\nhi\r\n'
+			+ '--zz\r\nContent-Disposition: form-data; name="doc"; filename="d.bin"\r\n\r\n');
+		var close:Bytes = MultipartFormTest.bytes("\r\n--zz--\r\n");
+		var body:Bytes = Bytes.alloc(open.length + file.length + close.length);
+		body.blit(0, open, 0, open.length);
+		body.blit(open.length, file, 0, file.length);
+		body.blit(open.length + file.length, close, 0, close.length);
+		var first:Int = 1000;
+
+		session.start(() -> {
+			session.request(1, "POST", "/upload", false, [
+				new HpackHeader("content-type", "multipart/form-data; boundary=zz"),
+				new HpackHeader("content-length", Std.string(body.length))
+			]);
+			session.dataBytes(1, body.sub(0, first), false);
+			session.spent(1, first);
+			session.until(() -> stopped, () -> {
+				session.pause(0.2, () -> {
+					Assert.same(["note", "note=hi"], seen, "a stopped part let the next through");
+					Assert.isTrue(form.paused);
+					Assert.isTrue(session.server.heldRequestBodyBytes > 0, "what was kept is not counted");
+					form.resume();
+					session.upload(1, body.sub(first, body.length - first), sent -> {
+						session.until(() -> session.finished(1) || session.ended, () -> {
+							var held:Float = session.server.heldRequestBodyBytes;
+							session.close();
+							Assert.equals(200, session.status(1));
+							Assert.same(["note", "note=hi", "doc"], seen);
+							Assert.equals(file.length, fileBytes);
+							Assert.equals(expected, fileSum, "the file did not arrive as it was sent");
+							Assert.equals(0.0, held, "something was still counted once the body was read");
+							async.done();
+						});
+					}, 15.0);
+				});
+			});
+		});
+	}
+
 	public function testAPausedBodyHoldsItsStreamToItsWindow(async:Async):Void {
 		// Stopped, a stream gets no more window: what the client can send is
 		// what was open, and it is held to deliver on resume. Another stream on
@@ -3780,6 +3864,12 @@ private class H2Session {
 			}
 			return false;
 		}, then, timeout);
+	}
+
+	/** Counts `bytes` sent on `streamId` by other than `upload` against the windows `upload` keeps to. */
+	public function spent(streamId:Int, bytes:Int):Void {
+		__connectionWindow -= bytes;
+		__streamWindows.set(streamId, __streamWindows.get(streamId) - bytes);
 	}
 
 	/** Sends `body` on `streamId` in frames no larger than the default maximum. */

@@ -4,6 +4,23 @@ All notable changes to CrossByte will be documented in this file.
 
 ## Unreleased
 
+### Added
+
+#### HTTP
+
+- `multipart/form-data`, the body a browser sends a form with files in.
+  `MultipartReader`, made from `onRequestHead`, reads one part by part as
+  it arrives, each part's bytes passed on where they lie and none held
+  past their call, so an upload of any size is written out as it comes. A
+  part's `onData` answering `false` stops the body until `resume`, as an
+  `HTTPBodyReader` does, and what was left of the piece it stopped in is
+  kept and counted in `maxRequestBodyMemory`. `MultipartForm.parse`
+  reads one held whole, `requestBody` say, into its fields and files.
+  Both hold a body to `maxParts` (1,000) and `maxHeaderSize` (8 KB a
+  part), and a reader to a `maxPartSize` of its own. A body that is not
+  `multipart/form-data` is answered `415`, one not well formed `400`, and
+  one past a limit `413`, with a `MultipartError` saying why.
+
 ## 1.2.0 - 2026-12-12
 
 ### Added

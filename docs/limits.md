@@ -419,6 +419,14 @@ it the reader's `onAbort` is called and the request answered `413`. `requestTime
 while a reader has its body stopped, since that wait is the application's, so bounding it is too. While stopped, a
 client that leaves is heard when reading goes on.
 
+**A form read as it arrives.** A `MultipartReader` reads a `multipart/form-data` body through its reader, part by
+part, and holds only a part's headers as they arrive, up to `maxHeaderSize` (8 KB). A part's `onData` answering `false`
+stops the body as above, and what was left of the piece it stopped in is kept until `resume`, counted in
+`maxRequestBodyMemory`. A body is held to `maxParts` (1,000) and a part to `maxPartSize`, none by default but the
+body's own limit; past one the request is answered `413`, a body not well formed `400`, and one that is not
+`multipart/form-data`, or comes with a `Content-Encoding`, `415`. `MultipartForm.parse` reads a body held whole with the
+same limits, into copies of its parts, so a form read that way takes twice its body.
+
 `HTTPServerConfig.phpMaxResponseSize` (8 MiB) bounds a PHP script's response, whose CGI header block is held to
 64 KiB and 100 lines besides. `phpMaxExchanges` (64) bounds the requests a runtime has with its PHP backend at once;
 more wait their turn within `phpTimeout`, and past 1,024 waiting a request is refused.
