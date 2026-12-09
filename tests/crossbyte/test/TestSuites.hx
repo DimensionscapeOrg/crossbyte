@@ -343,6 +343,7 @@ class TestSuites {
 		// QUIC: the wire format everywhere, packet protection where QuicCrypto
 		// is supported (natively, Node, the jvm). Also in PortableSuite.
 		runner.addCase(new crossbyte._internal.quic.QuicWireTest());
+		runner.addCase(new crossbyte._internal.quic.QuicBufferTest());
 		runner.addCase(new crossbyte._internal.quic.QuicPacketProtectionTest());
 		runner.addCase(new crossbyte._internal.quic.tls.QuicTlsCodecTest());
 		runner.addCase(new crossbyte._internal.quic.tls.QuicTlsKeyScheduleTest());

@@ -152,6 +152,25 @@ class QuicConnectionTest extends utest.Test {
 		Assert.equals(QuicConnection.ESTABLISHED, n.server.state);
 	}
 
+	public function testTheConnectionsLimitHoldsManyStreamsAndReleasesThem():Void {
+		if (!ready()) {
+			return;
+		}
+		// Ten streams whose own limits never bind, through a connection limit
+		// of two of them: each must go on once the limit rises, though nothing
+		// names the streams it held.
+		var small:QuicConnectionConfig = new QuicConnectionConfig();
+		small.initialMaxData = 20000.0;
+		var n:QuicNetwork = network(small, small);
+		n.onServer = echo;
+		Assert.isTrue(n.run(() -> confirmed(n), 5.0));
+		var result:Array<Bytes> = [];
+		for (i in 0...10) {
+			exchange(n.client, pattern(10000, i), result);
+		}
+		Assert.isTrue(n.run(() -> result.length == 10, 20.0), 'finished ${result.length} of 10');
+	}
+
 	public function testStreamsBeyondTheLimitWaitForMore():Void {
 		if (!ready()) {
 			return;
@@ -258,6 +277,7 @@ class QuicConnectionTest extends utest.Test {
 		n.server.onClosed = () -> serverClosed = true;
 		n.client.close(0x101, "bye");
 		Assert.isTrue(n.run(() -> n.server.state >= QuicConnection.DRAINING, 5.0));
+		Assert.isTrue(serverClosed, "told at once, not after the draining period");
 		Assert.isTrue(n.server.closedByPeer);
 		Assert.isTrue(n.server.closeApplication);
 		Assert.equals(257.0, n.server.closeCode);

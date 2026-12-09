@@ -37,6 +37,7 @@ class PortableSuite {
 		// Pure bytes, and Node's crypto for the protection vectors; the
 		// browser has no synchronous crypto, and says so.
 		runner.addCase(new crossbyte._internal.quic.QuicWireTest());
+		runner.addCase(new crossbyte._internal.quic.QuicBufferTest());
 		runner.addCase(new crossbyte._internal.quic.QuicPacketProtectionTest());
 		runner.addCase(new crossbyte._internal.quic.tls.QuicTlsCodecTest());
 		runner.addCase(new crossbyte._internal.quic.tls.QuicTlsKeyScheduleTest());

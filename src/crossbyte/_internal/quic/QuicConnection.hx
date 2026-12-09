@@ -73,6 +73,12 @@ class QuicConnection {
 
 	public var onHandshake:Null<Void->Void> = null;
 	public var onStream:Null<QuicStream->Void> = null;
+	/**
+		Called once, when the connection is over for the application: the
+		peer closed it, it failed, it sat idle too long, or this side closed
+		it. The closing or draining period after that (RFC 9000 §10.2) is the
+		protocol's business, and `isClosed` says when it is done.
+	**/
 	public var onClosed:Null<Void->Void> = null;
 	public var onDatagram:Null<Bytes->Void> = null;
 
@@ -1522,6 +1528,20 @@ class QuicConnection {
 		return false;
 	}
 
+	/**
+		Whether a stream has anything to send but for the connection's flow
+		control limit, and so stays queued. One held by that limit must: the
+		MAX_DATA that lifts it names no stream, so nothing else would bring
+		the stream back. One held by its own limit need not, since the
+		MAX_STREAM_DATA that lifts that names it.
+	**/
+	@:noCompletion private function __streamPending(s:QuicStream):Bool {
+		if (s.__resetPending || s.__stopPending || s.__maxStreamDataPending) {
+			return true;
+		}
+		return s.__resetCode < 0 && s.canWrite && s.__send.hasData(s.__peerMaxData);
+	}
+
 	@:noCompletion private function __streamWants(s:QuicStream):Bool {
 		if (s.__resetPending || s.__stopPending || s.__maxStreamDataPending) {
 			return true;
@@ -1774,7 +1794,7 @@ class QuicConnection {
 			if (__writeStream(s, w, packet)) {
 				wrote = true;
 			}
-			if (__streamWants(s)) {
+			if (__streamPending(s)) {
 				__sendQueue.push(s);
 			}
 		}
@@ -1855,6 +1875,7 @@ class QuicConnection {
 		state = CLOSING;
 		__closeFramePending = true;
 		__closeDeadline = __now + 3 * recovery.ptoDuration();
+		__reportClosed();
 	}
 
 	@:noCompletion private function __enterDraining(now:Float):Void {
@@ -1863,10 +1884,15 @@ class QuicConnection {
 		}
 		state = DRAINING;
 		__closeDeadline = now + 3 * recovery.ptoDuration();
+		__reportClosed();
 	}
 
 	@:noCompletion private function __finishClose():Void {
 		state = CLOSED;
+		__reportClosed();
+	}
+
+	@:noCompletion private function __reportClosed():Void {
 		if (!__closedReported) {
 			__closedReported = true;
 			if (onClosed != null) {
