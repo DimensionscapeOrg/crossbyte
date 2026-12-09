@@ -30,7 +30,9 @@ interface INetHost {
 		`onAccept` (its peer sees the connection accepted and closed at
 		once), and a WebSocket upgrade is answered 503. A reliable datagram
 		host counts its sessions itself, and closes one accepted at the limit
-		before `onAccept`: its peer sees it connect and then close. Either
+		before `onAccept`: its peer sees it connect and then close. A WebRTC
+		host counts its peers itself, those still coming up included, and
+		tells one past the limit so over its signalling connection. Either
 		way the refusal is counted in `refusedConnections`.
 
 		A host asks `listen()` for the system's largest backlog.
@@ -43,7 +45,8 @@ interface INetHost {
 		and an IPv6 address counted by its /64, as `RateLimiter.addressKey`
 		keys it. A reliable datagram host counts its sessions by address the
 		same way, and closes one past the limit as it is accepted, before
-		`onAccept`. Either way the refusal is counted in `refusedConnections`.
+		`onAccept`; a WebRTC host its peers, by the address their signalling
+		came from (the client's, behind a trusted proxy). Either way the refusal is counted in `refusedConnections`.
 		Set it before `listen()`.
 	**/
 	public var maxConnectionsPerAddress(get, set):Int;
@@ -89,7 +92,9 @@ interface INetHost {
 	 * How long, in seconds, a session `dial` or `dialRelayed` opens may take
 	 * to connect: 20 unless changed, 0 for no deadline. Read as each is
 	 * dialled. A reliable datagram host's sessions hold it as their
-	 * `connectTimeout`. A host that cannot dial keeps it and reads it never.
+	 * `connectTimeout`. A WebRTC host gives each peer that long from its
+	 * signalling's arrival to open its data channels. Any other host that
+	 * cannot dial keeps it and reads it never.
 	 *
 	 * @throws crossbyte.errors.RangeError If set below zero, or to NaN.
 	 */
