@@ -80,6 +80,10 @@ class ServerSpreadTest extends utest.Test {
 	#if target.threaded
 	private static inline var WAIT:Float = 10.0;
 
+	public function teardown():Void {
+		SpreadSupport.releaseHolds();
+	}
+
 	@:timeout(30000)
 	public function testConnectionsGoToTheRuntimesInTurn():Void {
 		var acceptor:CrossByte = SpreadSupport.runtime();
@@ -388,11 +392,14 @@ class ServerSpreadTest extends utest.Test {
 			return server;
 		});
 
-		// The worker held busy until the hand-off is seen waiting in its
-		// queue, however long the connect takes, and told to exit before it
-		// is let go.
-		var hold:Lock = new Lock();
-		worker.post(() -> hold.wait(WAIT));
+		// The worker held busy from before the connection is made until it
+		// has been told to exit, so the hand-off waits in its queue. Held
+		// until the test lets it go, not for a time: a hold that ran out
+		// before the hand-off arrived had the worker take the connection up
+		// as usual, which failed all three checks below at once. And held
+		// before the connection is made, so what the server posted it as it
+		// started has run, and nothing but the hand-off can be in its queue.
+		var hold:Lock = SpreadSupport.hold(worker);
 		var client:sys.net.Socket = SpreadSupport.connect(server.localPort);
 		client.setTimeout(3.0);
 		Assert.isTrue(SpreadSupport.waitFor(() -> worker.postQueueDepth > 0, WAIT), "the connection was never handed to the runtime");
@@ -751,9 +758,9 @@ class ServerSpreadTest extends utest.Test {
 			return server;
 		});
 
-		// Only the first stalls: what it cannot take goes to the second.
-		var firstStall:Lock = new Lock();
-		first.post(() -> firstStall.wait(10.0));
+		// Only the first stalls: what it cannot take goes to the second. Each
+		// stall lasts until the test ends it (see SpreadSupport.hold).
+		var firstStall:Lock = SpreadSupport.hold(first);
 		var clients:Array<sys.net.Socket> = [];
 		var landed:Array<Arrival> = [];
 		for (_ in 0...4) {
@@ -775,9 +782,7 @@ class ServerSpreadTest extends utest.Test {
 
 		// Now both stall: two more wait on the second, and the next two wait
 		// in the kernel's listen queue, neither refused nor closed.
-		var secondStall:Lock = new Lock();
-		second.post(() -> secondStall.wait(10.0));
-		Assert.isTrue(SpreadSupport.waitFor(() -> second.postQueueDepth == 0, WAIT));
+		var secondStall:Lock = SpreadSupport.hold(second);
 		crossbyte.sys.System.sleep(0.05);
 		var queued:Array<sys.net.Socket> = [];
 		for (i in 0...4) {

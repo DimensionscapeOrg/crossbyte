@@ -30,6 +30,47 @@ class SpreadSupport {
 
 	private static inline var WAIT_LONG:Float = 10.0;
 
+	// Every hold not yet let go of by `releaseHolds`.
+	private static var __holds:Array<Lock> = [];
+
+	/**
+		Keeps `runtime` busy inside a callback it was handed, as a handler
+		blocking it would, until the lock this answers is released. Answers
+		once the runtime is held, so what was posted to it before has run, and
+		throws if it did not take the callback up within the wait.
+
+		The hold ends only when the test releases it, never on a time limit
+		of its own. A hold that could run out by itself races whatever the test
+		waits for while it lasts: if the wait is the slower, the runtime goes
+		back to work partway through, and what the test then sees reads as
+		the failure it was checking for. A test class that holds releases
+		every hold in its teardown (`releaseHolds`), so a test that fails
+		before it releases its own leaves no runtime blocked.
+	**/
+	public static function hold(runtime:CrossByte):Lock {
+		var held:Lock = new Lock();
+		var release:Lock = new Lock();
+		__holds.push(release);
+		var posted:Bool = runtime.post(() -> {
+			held.release();
+			release.wait();
+		});
+		if (!posted || !held.wait(WAIT_LONG)) {
+			throw "the runtime did not take up the callback that holds it";
+		}
+		return release;
+	}
+
+	/** Releases every hold made since the last call: a test class's teardown. **/
+	public static function releaseHolds():Void {
+		for (release in __holds) {
+			// A second release of one the test let go of already is never
+			// waited on.
+			release.release();
+		}
+		__holds = [];
+	}
+
 	/** Runs `work` on `runtime`'s thread and answers what it returned; rethrows what it threw. **/
 	public static function on<T>(runtime:CrossByte, work:Void->T):T {
 		var done:Lock = new Lock();
