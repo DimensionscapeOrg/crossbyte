@@ -76,9 +76,59 @@ class QuicConnection {
 	public var onClosed:Null<Void->Void> = null;
 	public var onDatagram:Null<Bytes->Void> = null;
 
+	/** Called when the application has made something to send (a write, a close), outside `receive` and `onTimeout`: the endpoint sends soon after. **/
+	public var onWake:Null<Void->Void> = null;
+
 	public final recovery:QuicRecovery;
 
 	@:noCompletion private var __clientTls:Null<QuicTlsClientConfig> = null;
+	/** Where packets go: the endpoint sets it, and a client that moves changes it. **/
+	public var peerAddress(default, null):Null<String> = null;
+
+	public var peerPort(default, null):Int = 0;
+
+	/** Where the datagram `send` last wrote is to go. **/
+	public var sendAddress(default, null):Null<String> = null;
+
+	public var sendPort(default, null):Int = 0;
+
+	/** Whether the peer has shown it receives at `peerAddress` since it moved there. **/
+	public var pathValidated(default, null):Bool = true;
+
+	@:allow(crossbyte._internal.quic.QuicEndpoint)
+	@:noCompletion private var __issuer:Null<QuicCidIssuer> = null;
+
+	/** The connection IDs this side has issued, the first being `localCid`; each routes here. **/
+	@:allow(crossbyte._internal.quic.QuicEndpoint)
+	@:noCompletion private final __issued:Array<IssuedCid> = [];
+
+	@:noCompletion private var __nextCidSequence:Float = 1.0;
+	@:noCompletion private final __newCidPending:Array<Float> = [];
+	@:noCompletion private var __fromAddress:Null<String> = null;
+	@:noCompletion private var __fromPort:Int = 0;
+	@:noCompletion private var __datagramLength:Int = 0;
+	@:noCompletion private var __packetDcid:Bytes = Bytes.alloc(0);
+	@:noCompletion private var __pathChallenge:Null<Bytes> = null;
+	@:noCompletion private var __pathChallengePending:Bool = false;
+	@:noCompletion private var __pathDeadline:Float = 0.0;
+	@:noCompletion private var __oldAddress:Null<String> = null;
+	@:noCompletion private var __oldPort:Int = 0;
+	@:noCompletion private var __pathReceived:Float = 0.0;
+	@:noCompletion private var __pathSent:Float = 0.0;
+
+	// The endpoint's own bookkeeping for this connection.
+	@:allow(crossbyte._internal.quic.QuicEndpoint)
+	@:noCompletion private var __timer:Int = -1;
+
+	@:allow(crossbyte._internal.quic.QuicEndpoint)
+	@:noCompletion private var __timerAt:Float = 0.0;
+
+	@:allow(crossbyte._internal.quic.QuicEndpoint)
+	@:noCompletion private var __onTimer:Null<Void->Void> = null;
+
+	@:allow(crossbyte._internal.quic.QuicEndpoint)
+	@:noCompletion private var __handshaking:Bool = false;
+
 	@:noCompletion private var __initialDcid:Bytes;
 	@:noCompletion private var __token:Bytes = Bytes.alloc(0);
 	@:noCompletion private var __retrySourceCid:Null<Bytes> = null;
@@ -136,7 +186,7 @@ class QuicConnection {
 	@:noCompletion private var __maxDataPending:Bool = false;
 	@:noCompletion private var __handshakeDonePending:Bool = false;
 	@:noCompletion private var __pingPending:Bool = false;
-	@:noCompletion private final __pathResponses:Array<Bytes> = [];
+	@:noCompletion private final __pathResponses:Array<PathResponse> = [];
 	@:noCompletion private final __peerCids:Array<PeerCid> = [];
 	@:noCompletion private var __remoteCidSequence:Float = 0.0;
 	@:noCompletion private final __retirePending:Array<Float> = [];
@@ -179,10 +229,10 @@ class QuicConnection {
 	}
 
 	/** A client connection, its ClientHello ready to `send`. **/
-	public static function client(config:QuicConnectionConfig, tls:QuicTlsClientConfig, now:Float):QuicConnection {
+	public static function client(config:QuicConnectionConfig, tls:QuicTlsClientConfig, now:Float, ?localCid:Bytes):QuicConnection {
 		var c:QuicConnection = new QuicConnection(false, config, config.versions[0], now);
 		c.__clientTls = tls;
-		c.localCid = __random(config.connectionIdLength);
+		c.__takeLocalCid(localCid);
 		c.originalDcid = __random(8);
 		c.__startClient();
 		return c;
@@ -198,9 +248,12 @@ class QuicConnection {
 		Hand the Initial's datagram to `receive` next.
 	**/
 	public static function server(config:QuicConnectionConfig, tls:QuicTlsServerConfig, version:Int, initialDcid:Bytes, clientCid:Bytes,
-			originalDcid:Null<Bytes>, now:Float):QuicConnection {
+			originalDcid:Null<Bytes>, now:Float, ?localCid:Bytes, ?resetToken:Bytes):QuicConnection {
 		var c:QuicConnection = new QuicConnection(true, config, version, now);
-		c.localCid = __random(config.connectionIdLength);
+		c.__takeLocalCid(localCid);
+		if (resetToken != null) {
+			c.__resetToken = resetToken;
+		}
 		c.remoteCid = clientCid;
 		c.__remoteCidLearned = true;
 		c.__initialDcid = initialDcid;
@@ -217,6 +270,11 @@ class QuicConnection {
 		return c;
 	}
 	#end
+
+	@:noCompletion private function __takeLocalCid(cid:Null<Bytes>):Void {
+		localCid = cid == null ? __random(config.connectionIdLength) : cid;
+		__issued.push({sequence: 0.0, cid: localCid, token: __resetToken});
+	}
 
 	@:noCompletion private function __startClient():Void {
 		remoteCid = originalDcid;
@@ -295,6 +353,13 @@ class QuicConnection {
 
 	// ----------------------------------------------------------------- API
 
+	/** Sets where packets go: the endpoint's, once it knows. **/
+	@:allow(crossbyte._internal.quic.QuicEndpoint)
+	@:noCompletion private function __setPeer(address:String, port:Int):Void {
+		peerAddress = address;
+		peerPort = port;
+	}
+
 	public var isClosed(get, never):Bool;
 
 	private inline function get_isClosed():Bool {
@@ -335,6 +400,7 @@ class QuicConnection {
 			return false;
 		}
 		__datagramsOut.push(data);
+		__wake();
 		return true;
 	}
 
@@ -346,6 +412,7 @@ class QuicConnection {
 	**/
 	public function close(errorCode:Float, reason:String = "", application:Bool = true):Void {
 		__enterClosing(errorCode, reason, application);
+		__wake();
 	}
 
 	/** Starts a 1-RTT key update (RFC 9001 §6). False while one cannot be started: before confirmation, or before the last one was acknowledged. **/
@@ -376,6 +443,9 @@ class QuicConnection {
 		if (__elicitingSinceAck[APPLICATION] > 0) {
 			consider(__ackDeadline);
 		}
+		if (!pathValidated) {
+			consider(__pathDeadline);
+		}
 		return t;
 	}
 
@@ -396,6 +466,16 @@ class QuicConnection {
 			closeReason = "idle timeout";
 			__finishClose();
 			return;
+		}
+		if (!pathValidated && now >= __pathDeadline) {
+			// The new address never answered: back to the old one.
+			if (__oldAddress != null) {
+				peerAddress = __oldAddress;
+				peerPort = __oldPort;
+			}
+			pathValidated = true;
+			__pathChallenge = null;
+			__pathChallengePending = false;
 		}
 		if (__elicitingSinceAck[APPLICATION] > 0 && __ackDeadline > 0 && now >= __ackDeadline) {
 			__ackPending[APPLICATION] = true;
@@ -432,8 +512,18 @@ class QuicConnection {
 	// ------------------------------------------------------------- receive
 
 	/** A datagram from the peer: `length` bytes of `data` from `offset`. **/
-	public function receive(data:Bytes, offset:Int, length:Int, now:Float):Void {
+	public function receive(data:Bytes, offset:Int, length:Int, now:Float, ?address:String, port:Int = 0):Void {
 		__now = now;
+		__fromAddress = address;
+		__fromPort = port;
+		__datagramLength = length;
+		if (peerAddress == null && address != null) {
+			peerAddress = address;
+			peerPort = port;
+		}
+		if (!pathValidated && address == peerAddress && port == peerPort) {
+			__pathReceived += length;
+		}
 		if (state == CLOSED || state == DRAINING) {
 			return;
 		}
@@ -463,6 +553,22 @@ class QuicConnection {
 		__pullTls();
 	}
 
+	/**
+		Whether a datagram is the peer's stateless reset (RFC 9000 §10.3): one
+		this side could not route, since a reset's connection ID is random. If
+		it is, the connection is over, and waits out its draining period.
+	**/
+	@:allow(crossbyte._internal.quic.QuicEndpoint)
+	@:noCompletion private function __takeStatelessReset(data:Bytes, offset:Int, length:Int, now:Float):Bool {
+		if (state >= DRAINING || !__isStatelessReset(data, offset, length)) {
+			return false;
+		}
+		closeReason = "stateless reset";
+		closedByPeer = true;
+		__enterDraining(now);
+		return true;
+	}
+
 	@:noCompletion private function __isStatelessReset(data:Bytes, offset:Int, length:Int):Bool {
 		if (length < 21) {
 			return false;
@@ -477,6 +583,16 @@ class QuicConnection {
 			}
 		}
 		return false;
+	}
+
+	@:noCompletion private function __addressedHere(data:Bytes):Bool {
+		var h:QuicPacketHeader = __header;
+		for (c in __issued) {
+			if (h.dcidEquals(data, c.cid, 0, c.cid.length)) {
+				return true;
+			}
+		}
+		return isServer && h.dcidEquals(data, __initialDcid, 0, __initialDcid.length);
 	}
 
 	/** One packet; true when it was decrypted and taken. **/
@@ -500,7 +616,7 @@ class QuicConnection {
 		if (h.isLong && h.version != version) {
 			return false;
 		}
-		if (!h.dcidEquals(data, localCid, 0, localCid.length) && !(isServer && h.dcidEquals(data, __initialDcid, 0, __initialDcid.length))) {
+		if (!__addressedHere(data)) {
 			return false;
 		}
 		var space:Int = h.type.space;
@@ -564,7 +680,10 @@ class QuicConnection {
 			__closeWith(QuicTransportError.PROTOCOL_VIOLATION, "a packet with no frames");
 			return true;
 		}
+		__packetDcid = data.sub(h.dcidOffset, h.dcidLength);
 		var eliciting:Bool = false;
+		// Whether anything but path probing was in it (RFC 9000 §9.1).
+		var nonProbing:Bool = false;
 		var f:QuicFrame = __frame;
 		while (r.remaining > 0 && state != DRAINING && state != CLOSED) {
 			var error:Int = QuicFrameReader.read(r, f);
@@ -579,6 +698,10 @@ class QuicConnection {
 			if (QuicFrameType.isAckEliciting(f.type)) {
 				eliciting = true;
 			}
+			if (f.type != QuicFrameType.PADDING && f.type != QuicFrameType.PATH_CHALLENGE && f.type != QuicFrameType.PATH_RESPONSE
+				&& f.type != QuicFrameType.NEW_CONNECTION_ID) {
+				nonProbing = true;
+			}
 			if (state == CLOSING && f.type != QuicFrameType.CONNECTION_CLOSE) {
 				continue;
 			}
@@ -586,6 +709,10 @@ class QuicConnection {
 		}
 
 		var wasLargest:Bool = largest < 0 || pn > largest;
+		if (isServer && space == APPLICATION && nonProbing && wasLargest && __fromAddress != null
+			&& (__fromAddress != peerAddress || __fromPort != peerPort) && state < CLOSING) {
+			__migrate(now);
+		}
 		__received[space].add(pn, pn + 1);
 		if (wasLargest) {
 			__largestReceivedTime[space] = now;
@@ -652,13 +779,24 @@ class QuicConnection {
 			case QuicFrameType.NEW_CONNECTION_ID:
 				__newConnectionId(f);
 			case QuicFrameType.RETIRE_CONNECTION_ID:
-				// Only sequence 0 has been issued so far, and it stays in use.
-				if (f.sequence > 0) {
-					__closeWith(QuicTransportError.PROTOCOL_VIOLATION, "a connection ID retired that was never issued");
-				}
+				__retireIssued(f.sequence);
 			case QuicFrameType.PATH_CHALLENGE:
-				__pathResponses.push(__reader.bytes.sub(f.dataOffset, 8));
+				// Answered to where it came from, which may not be the path in use.
+				if (__pathResponses.length < 8) {
+					__pathResponses.push({
+						data: __reader.bytes.sub(f.dataOffset, 8),
+						address: __fromAddress,
+						port: __fromPort,
+						received: __datagramLength
+					});
+				}
 			case QuicFrameType.PATH_RESPONSE:
+				if (__pathChallenge != null && __reader.bytes.sub(f.dataOffset, 8).compare(__pathChallenge) == 0) {
+					__pathChallenge = null;
+					__pathChallengePending = false;
+					pathValidated = true;
+					__oldAddress = null;
+				}
 			case QuicFrameType.CONNECTION_CLOSE:
 				closeCode = f.errorCode;
 				closeApplication = f.application;
@@ -778,6 +916,63 @@ class QuicConnection {
 		__keyUpdateAllowed = true;
 		__discardSpace(INITIAL, now);
 		__discardSpace(HANDSHAKE, now);
+		__issueCids();
+	}
+
+	/** Issues connection IDs until the peer holds as many as it takes, so it can move to one nobody has linked to this path. **/
+	@:noCompletion private function __issueCids():Void {
+		if (__issuer == null || peerParameters == null) {
+			return;
+		}
+		var limit:Float = peerParameters.activeConnectionIdLimit < 4 ? peerParameters.activeConnectionIdLimit : 4;
+		while (__issued.length < limit) {
+			var made = __issuer.issueCid(this);
+			var sequence:Float = __nextCidSequence++;
+			__issued.push({sequence: sequence, cid: made.cid, token: made.token});
+			__newCidPending.push(sequence);
+		}
+	}
+
+	@:noCompletion private function __retireIssued(sequence:Float):Void {
+		if (sequence >= __nextCidSequence) {
+			__closeWith(QuicTransportError.PROTOCOL_VIOLATION, "a connection ID retired that was never issued");
+			return;
+		}
+		for (c in __issued) {
+			if (c.sequence == sequence) {
+				if (c.cid.compare(__packetDcid) == 0) {
+					__closeWith(QuicTransportError.PROTOCOL_VIOLATION, "a connection ID retired by a packet sent to it");
+					return;
+				}
+				__issued.remove(c);
+				if (__issuer != null) {
+					__issuer.retireCid(this, c.cid);
+				}
+				__issueCids();
+				return;
+			}
+		}
+	}
+
+	/** The client now sends from another address: follow it there, as far as RFC 9000 §9.3 lets a server before it shows it receives there. **/
+	@:noCompletion private function __migrate(now:Float):Void {
+		var sameHost:Bool = __fromAddress == peerAddress;
+		if (pathValidated) {
+			__oldAddress = peerAddress;
+			__oldPort = peerPort;
+		}
+		peerAddress = __fromAddress;
+		peerPort = __fromPort;
+		pathValidated = false;
+		__pathReceived = __datagramLength;
+		__pathSent = 0.0;
+		__pathChallenge = __random(8);
+		__pathChallengePending = true;
+		__pathDeadline = now + 3 * recovery.ptoDuration();
+		if (!sameHost) {
+			// Another host: what this one knew of the path says nothing of that one.
+			recovery.resetPath();
+		}
 	}
 
 	@:noCompletion private function __discardSpace(space:Int, now:Float):Void {
@@ -861,6 +1056,29 @@ class QuicConnection {
 		var hello:QuicSendBuffer = __cryptoSend[INITIAL];
 		hello.onLost(0, Std.int(hello.sentOffset), false);
 		recovery.forget(INITIAL, __now);
+	}
+
+	/**
+		Moves to the next connection ID the peer gave, and gives back the one
+		in use: what a client does when it moves, so that nobody watching can
+		link the old address to the new (RFC 9000 §9.5). False with none spare.
+	**/
+	@:allow(crossbyte._internal.quic.QuicEndpoint)
+	@:noCompletion private function __useNextCid():Bool {
+		var best:Null<PeerCid> = null;
+		for (c in __peerCids) {
+			if (best == null || c.sequence < best.sequence) {
+				best = c;
+			}
+		}
+		if (best == null) {
+			return false;
+		}
+		__peerCids.remove(best);
+		__retirePending.push(__remoteCidSequence);
+		remoteCid = best.cid;
+		__remoteCidSequence = best.sequence;
+		return true;
 	}
 
 	@:noCompletion private function __newConnectionId(f:QuicFrame):Void {
@@ -1018,6 +1236,13 @@ class QuicConnection {
 	@:allow(crossbyte._internal.quic.QuicStream)
 	@:noCompletion private function __streamWritten(s:QuicStream):Void {
 		__enqueue(s);
+		__wake();
+	}
+
+	@:noCompletion private inline function __wake():Void {
+		if (onWake != null) {
+			onWake();
+		}
 	}
 
 	@:allow(crossbyte._internal.quic.QuicStream)
@@ -1034,6 +1259,9 @@ class QuicConnection {
 			__maxDataPending = true;
 		}
 		__checkClosed(s);
+		if (__maxDataPending || s.__maxStreamDataPending) {
+			__wake();
+		}
 	}
 
 	@:noCompletion private function __enqueue(s:QuicStream):Void {
@@ -1139,6 +1367,12 @@ class QuicConnection {
 					__handshakeDonePending = true;
 				case QuicSentFrame.RETIRE_CONNECTION_ID:
 					__retirePending.push(f.id);
+				case QuicSentFrame.NEW_CONNECTION_ID:
+					__newCidPending.push(f.id);
+				case QuicSentFrame.PATH_CHALLENGE:
+					if (!pathValidated && __pathChallenge != null) {
+						__pathChallengePending = true;
+					}
 				default:
 			}
 		}
@@ -1159,6 +1393,20 @@ class QuicConnection {
 		var limit:Int = config.maxDatagramSize;
 		if (out.length < limit) {
 			limit = out.length;
+		}
+		sendAddress = peerAddress;
+		sendPort = peerPort;
+		if (state < CLOSING && __pathResponses.length > 0 && __elsewhere(__pathResponses[0])) {
+			return __sendPathResponse(out, limit, now);
+		}
+		if (!pathValidated) {
+			var room:Float = 3 * __pathReceived - __pathSent;
+			if (room < 64) {
+				return 0;
+			}
+			if (room < limit) {
+				limit = Std.int(room);
+			}
 		}
 		if (isServer && !__addressValidated) {
 			var room:Float = 3 * __bytesReceived - __bytesSent;
@@ -1185,6 +1433,7 @@ class QuicConnection {
 				}
 			}
 			__bytesSent += w.position;
+			__pathSent += w.position;
 			return w.position;
 		}
 
@@ -1200,17 +1449,45 @@ class QuicConnection {
 		// Every datagram with a client's Initial, and every one with a
 		// server's ack-eliciting Initial, is padded to 1200 bytes (RFC 9000 §14.1).
 		var pad:Bool = spaces[0] == INITIAL && (!isServer || __cryptoSend[INITIAL].hasData(QuicReader.VARINT_BOUND) || __probes[INITIAL] > 0);
+		// A PATH_CHALLENGE too, so the path is shown to carry that much (RFC 9000 §8.2.1).
+		var challenge:Bool = __pathChallengePending;
 		for (i in 0...spaces.length) {
 			var last:Bool = i == spaces.length - 1;
-			__buildPacket(spaces[i], w, now, last && pad ? QuicPacketHeader.MIN_INITIAL_DATAGRAM : 0, false);
+			var full:Bool = pad || (challenge && spaces[i] == APPLICATION);
+			__buildPacket(spaces[i], w, now, last && full ? QuicPacketHeader.MIN_INITIAL_DATAGRAM : 0, false);
 		}
 		if (!isServer && __sentHandshakePacket) {
 			// RFC 9001 §4.9.1: a client is done with Initial keys once it sends a Handshake packet.
 			__discardSpace(INITIAL, now);
 		}
 		__bytesSent += w.position;
+		__pathSent += w.position;
 		return w.position;
 	}
+
+	@:noCompletion private inline function __elsewhere(r:PathResponse):Bool {
+		return r.address != null && (r.address != peerAddress || r.port != peerPort);
+	}
+
+	/** A PATH_RESPONSE to an address that is not the path in use: a packet of its own, sent there. **/
+	@:noCompletion private function __sendPathResponse(out:Bytes, limit:Int, now:Float):Int {
+		var r:PathResponse = __pathResponses.shift();
+		if (__writeKey[APPLICATION] == null) {
+			return 0;
+		}
+		var allowed:Int = r.received * 3;
+		var w:QuicWriter = __writer;
+		w.reset(out, 0, limit < allowed ? limit : allowed);
+		__pathResponseFor = r;
+		__buildPacket(APPLICATION, w, now, allowed >= QuicPacketHeader.MIN_INITIAL_DATAGRAM ? QuicPacketHeader.MIN_INITIAL_DATAGRAM : 0, false);
+		__pathResponseFor = null;
+		sendAddress = r.address;
+		sendPort = r.port;
+		__bytesSent += w.position;
+		return w.position;
+	}
+
+	@:noCompletion private var __pathResponseFor:Null<PathResponse> = null;
 
 	@:noCompletion private function __ackDue(space:Int, now:Float):Bool {
 		if (__received[space].isEmpty()) {
@@ -1233,7 +1510,7 @@ class QuicConnection {
 		if (space != APPLICATION || !room) {
 			return false;
 		}
-		if (__handshakeDonePending || __maxDataPending || __maxStreamsPending[0] || __maxStreamsPending[1] || __pathResponses.length > 0
+		if (__pathChallengePending || __newCidPending.length > 0 || __handshakeDonePending || __maxDataPending || __maxStreamsPending[0] || __maxStreamsPending[1] || __pathResponses.length > 0
 			|| __retirePending.length > 0 || __pingPending || __datagramsOut.length > 0) {
 			return true;
 		}
@@ -1407,6 +1684,14 @@ class QuicConnection {
 	/** Writes what must be acknowledged: control frames, CRYPTO, stream data, datagrams. True when anything was. **/
 	@:noCompletion private function __writeEliciting(space:Int, w:QuicWriter, packet:QuicSentPacket):Bool {
 		var wrote:Bool = false;
+		if (__pathResponseFor != null) {
+			if (w.remaining >= 9) {
+				QuicFrameWriter.path(w, true, __pathResponseFor.data, 0);
+				packet.frames.push(new QuicSentFrame(QuicSentFrame.PATH_RESPONSE));
+				return true;
+			}
+			return false;
+		}
 		if (space == APPLICATION) {
 			if (__handshakeDonePending && w.remaining >= 1) {
 				QuicFrameWriter.handshakeDone(w);
@@ -1428,8 +1713,24 @@ class QuicConnection {
 					wrote = true;
 				}
 			}
-			while (__pathResponses.length > 0 && w.remaining >= 9) {
-				QuicFrameWriter.path(w, true, __pathResponses.shift(), 0);
+			if (__pathChallengePending && w.remaining >= 9) {
+				QuicFrameWriter.path(w, false, __pathChallenge, 0);
+				packet.frames.push(new QuicSentFrame(QuicSentFrame.PATH_CHALLENGE));
+				__pathChallengePending = false;
+				wrote = true;
+			}
+			while (__newCidPending.length > 0 && w.remaining >= 60) {
+				var sequence:Float = __newCidPending.shift();
+				for (c in __issued) {
+					if (c.sequence == sequence) {
+						QuicFrameWriter.newConnectionId(w, sequence, 0.0, c.cid, 0, c.cid.length, c.token, 0);
+						packet.frames.push(new QuicSentFrame(QuicSentFrame.NEW_CONNECTION_ID, sequence));
+						wrote = true;
+					}
+				}
+			}
+			while (__pathResponses.length > 0 && !__elsewhere(__pathResponses[0]) && w.remaining >= 9) {
+				QuicFrameWriter.path(w, true, __pathResponses.shift().data, 0);
 				packet.frames.push(new QuicSentFrame(QuicSentFrame.PATH_RESPONSE));
 				wrote = true;
 			}
@@ -1606,6 +1907,20 @@ class QuicConnection {
 		out.blit(0, random, 0, length);
 		return out;
 	}
+}
+
+private typedef PathResponse = {
+	var data:Bytes;
+	var address:Null<String>;
+	var port:Int;
+	var received:Int;
+}
+
+/** A connection ID this side issued, its place in the order issued, and its stateless reset token. **/
+typedef IssuedCid = {
+	var sequence:Float;
+	var cid:Bytes;
+	var token:Bytes;
 }
 
 private typedef PeerCid = {

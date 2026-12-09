@@ -400,6 +400,17 @@ final class QuicRecovery {
 		setLossDetectionTimer(now);
 	}
 
+	/** The peer is at another host now: a fresh congestion window and RTT estimate for the new path (RFC 9000 §9.4). **/
+	public function resetPath():Void {
+		congestionWindow = initialWindow();
+		slowStartThreshold = Math.POSITIVE_INFINITY;
+		__recoveryStart = -1.0;
+		hasRttSample = false;
+		smoothedRtt = INITIAL_RTT;
+		rttVariance = INITIAL_RTT / 2;
+		minRtt = 0.0;
+	}
+
 	public inline function isDiscarded(space:Int):Bool {
 		return __discarded[space];
 	}

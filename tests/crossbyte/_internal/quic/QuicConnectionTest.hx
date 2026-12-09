@@ -51,6 +51,7 @@ class QuicConnectionTest extends utest.Test {
 		return n.client.handshakeConfirmed && n.server != null && n.server.handshakeConfirmed;
 	}
 
+	@:allow(crossbyte._internal.quic)
 	private static function pattern(length:Int, salt:Int):Bytes {
 		var b:Bytes = Bytes.alloc(length);
 		for (i in 0...length) {
@@ -60,6 +61,7 @@ class QuicConnectionTest extends utest.Test {
 	}
 
 	/** Echoes every stream the server is given back to the client, whole, once it has all of it. **/
+	@:allow(crossbyte._internal.quic)
 	private static function echo(server:QuicConnection):Void {
 		server.onStream = (s) -> {
 			var received:haxe.io.BytesBuffer = new haxe.io.BytesBuffer();
@@ -78,6 +80,7 @@ class QuicConnectionTest extends utest.Test {
 	}
 
 	/** Sends `data` on a new stream and collects what comes back. **/
+	@:allow(crossbyte._internal.quic)
 	private static function exchange(client:QuicConnection, data:Bytes, result:Array<Bytes>):Null<QuicStream> {
 		var s:Null<QuicStream> = client.openStream(true);
 		if (s == null) {
