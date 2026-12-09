@@ -340,6 +340,10 @@ class TestSuites {
 		runner.addCase(new crossbyte.net.rtc.DtlsTransportTest());
 		runner.addCase(new crossbyte.net.rtc.ClientHelloAssemblyTest());
 		runner.addCase(new crossbyte.net.rtc.SctpPacketTest());
+		// QUIC: the wire format everywhere, packet protection where QuicCrypto
+		// is supported (natively, Node, the jvm). Also in PortableSuite.
+		runner.addCase(new crossbyte._internal.quic.QuicWireTest());
+		runner.addCase(new crossbyte._internal.quic.QuicPacketProtectionTest());
 		runner.addCase(new crossbyte.net.rtc.SctpAssociationTest());
 		runner.addCase(new crossbyte.net.rtc.SctpDataTransferTest());
 		// Beside it for the reason the WebSocket wire fuzzer sits beside the

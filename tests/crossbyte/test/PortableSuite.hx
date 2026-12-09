@@ -34,6 +34,10 @@ class PortableSuite {
 		runner.addCase(new crossbyte.net.TurnClientTest());
 		runner.addCase(new crossbyte.net.StunQueryTest());
 		runner.addCase(new crossbyte.net.PeerClockTest());
+		// Pure bytes, and Node's crypto for the protection vectors; the
+		// browser has no synchronous crypto, and says so.
+		runner.addCase(new crossbyte._internal.quic.QuicWireTest());
+		runner.addCase(new crossbyte._internal.quic.QuicPacketProtectionTest());
 		// The class exists everywhere and generates only on native, so the
 		// cases here assert on both sides of that: a target without mbedTLS
 		// has to say so rather than fail somewhere further along.

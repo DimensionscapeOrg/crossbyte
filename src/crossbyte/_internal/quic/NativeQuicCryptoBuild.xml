@@ -1,0 +1,28 @@
+<xml>
+	<!-- Included by NativeQuicCrypto alone today; the pragma keeps a second
+	     includer from handing the group to the linker twice, which GNU ld
+	     refuses and MSVC only warns about. -->
+	<pragma once="true"/>
+
+	<!-- Pulls in hxcpp's own mbedTLS build, which puts the mbedtls_* symbols
+	     in the link and carries the same pragma. No mbedTLS version or path is
+	     pinned here: hxcpp's mbedtls-flags.xml names whichever it ships, 2.28
+	     or 3.6, and the configuration it builds the library with, so this
+	     file and the library agree on every structure's size. -->
+	<include name="${HXCPP}/src/hx/libs/ssl/Build.xml"/>
+
+	<files id="crossbyte-quic-crypto-native">
+		<depend files="hxcpp-depends"/>
+		<compilerflag value="-I${this_dir}"/>
+		<include name="${HXCPP}/project/thirdparty/mbedtls-flags.xml"/>
+		<file name="${this_dir}/NativeQuicCrypto.cpp">
+			<depend name="${this_dir}/NativeQuicCrypto.h"/>
+		</file>
+	</files>
+
+	<target id="haxe">
+		<files id="crossbyte-quic-crypto-native"/>
+		<!-- hxcpp_ssl is not listed: the ssl Build.xml above adds it to this
+		     target already, and naming it twice links SSL.obj twice. -->
+	</target>
+</xml>
