@@ -676,7 +676,9 @@ class LocalConnectionTest extends utest.Test {
 	public function testManyMessagesAreDeliveredInATick():Void {
 		// Delivery is bounded by time, not by a count a tick: thirty-two a tick
 		// would be 384 a second at 12 ticks a second, and anything faster would
-		// wait in a queue with no bound.
+		// wait in a queue with no bound. So one tick delivers everything that
+		// waits, or delivers for as long as DRAIN_BUDGET allows: how many fit
+		// in that time is the machine's speed, not something to check here.
 		#if (cpp && (windows || linux || mac || macos))
 		var runtime = CrossByte.current();
 		var name = uniqueName("many");
@@ -685,22 +687,35 @@ class LocalConnectionTest extends utest.Test {
 		var received:Array<String> = [];
 		var readyCount = 0;
 		var count = 2000;
+		var sent = 0;
 		server.readEnabled = true;
 		server.onData = input -> received.push(input.readUtfBytes(input.length));
 		server.onReady = () -> readyCount++;
 		client.onReady = () -> readyCount++;
+		var takenIn = 0;
 		var afterOneTick = 0;
+		var spent = 0.0;
 
 		try {
 			server.listen(name);
 			client.connect(name);
 			pumpUntil(() -> readyCount == 2, 2.0);
 			for (i in 0...count) {
-				client.send(bytesOf('m$i'));
+				var message = bytesOf('m$i');
+				sent += message.length;
+				client.send(message);
 			}
-			// The reader takes them in meanwhile, with the runtime not ticking.
-			crossbyte.sys.System.sleep(0.3);
+			// The reader takes them all in meanwhile, with the runtime not
+			// ticking: waited for, rather than given a time a loaded machine
+			// can outlast.
+			var deadline = haxe.Timer.stamp() + 5.0;
+			while (server.__inQueued < sent && haxe.Timer.stamp() < deadline) {
+				crossbyte.sys.System.sleep(0.001);
+			}
+			takenIn = server.__inQueued;
+			var started = haxe.Timer.stamp();
 			runtime.pump(1 / 60, 0);
+			spent = haxe.Timer.stamp() - started;
 			afterOneTick = received.length;
 			pumpUntil(() -> received.length >= count, 5.0);
 		} catch (e:Dynamic) {
@@ -711,7 +726,9 @@ class LocalConnectionTest extends utest.Test {
 
 		closeQuietly(client);
 		closeQuietly(server);
-		Assert.isTrue(afterOneTick > 256, 'one tick delivered $afterOneTick of $count');
+		Assert.equals(sent, takenIn, "the reader did not take in what was sent while the runtime was not ticking");
+		Assert.isTrue(afterOneTick == count || spent >= LocalConnection.DRAIN_BUDGET,
+			'one tick delivered $afterOneTick of $count and stopped after ${Math.round(spent * 1000000)} us, short of its ${Math.round(LocalConnection.DRAIN_BUDGET * 1000000)} us');
 		Assert.same([for (i in 0...count) 'm$i'], received);
 		#else
 		Assert.pass();
