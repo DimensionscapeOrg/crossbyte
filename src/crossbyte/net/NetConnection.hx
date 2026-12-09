@@ -9,7 +9,9 @@ import crossbyte.ipc.LocalConnection;
 #end
 import crossbyte.net.Endpoint.parseUrl;
 import crossbyte.net._internal.CloseObservable;
+import crossbyte.net._internal.RTCConnection;
 import crossbyte.net._internal.RuntimeHandOff;
+import crossbyte.net.rtc.PeerChannels;
 import crossbyte.errors.SecurityError;
 import crossbyte.events.IOErrorEvent;
 import crossbyte.events.Event;
@@ -28,13 +30,13 @@ import crossbyte.events.ReliableDatagramSocketConnectEvent;
 /**
  * High-level connection wrapper over CrossByte's supported stream transports.
  *
- * `NetConnection` normalizes TCP, WebSocket, local IPC, and reliable datagram sockets
- * behind the `INetConnection` contract. Use the callback properties for the hot
+ * `NetConnection` normalizes TCP, WebSocket, local IPC, reliable datagram sockets
+ * and WebRTC data channels behind the `INetConnection` contract. Use the callback properties for the hot
  * data path and the static conversion helpers when you need to reach the
  * underlying transport type.
  *
- * Over TCP, WebSocket and reliable UDP alike, a connection tells its
- * callbacks the same story, whatever its transport's own events are:
+ * Over TCP, WebSocket, reliable UDP and WebRTC alike, a connection tells
+ * its callbacks the same story, whatever its transport's own events are:
  *
  * - `onReady` once, when it is up.
  * - `onError` for what went wrong: a connect that failed (refused, not
@@ -115,11 +117,22 @@ abstract NetConnection(NetConnectionBase) from NetConnectionBase to NetConnectio
 	 * Connects to a transport URI and wraps the resulting connection.
 	 *
 	 * Supported schemes are `tcp://`, `tls://` (TCP with TLS), `ws://`,
-	 * `wss://`, `rudp://`, and `local://` (natively only). In a browser, `ws://`
+	 * `wss://`, `rudp://`, `local://` (natively only), and `webrtc+ws://` and
+	 * `webrtc+wss://` (natively and in a browser). In a browser, `ws://`
 	 * and `wss://` (and `tcp://`, since a page's `Socket` is a WebSocket)
 	 * connect to a WebSocket server, as a `NetHost` made from a `ws://` or
 	 * `wss://` URI is. Any other scheme throws an `ArgumentError` naming the
 	 * ones this target takes.
+	 *
+	 * A `webrtc+ws://` or `webrtc+wss://` URI names a `NetHost` made from the
+	 * same URI: this connects a WebSocket to the rest of it (`ws://` or
+	 * `wss://`, its path included), offers WebRTC over it, and is ready once
+	 * two data channels to the host are open, one reliable and ordered and
+	 * one neither, when the WebSocket is closed. `send` goes on the reliable
+	 * one; an RPC call given `DeliveryMode.UNRELIABLE` or
+	 * `DeliveryMode.sequenced` goes on the other, as over a reliable UDP
+	 * session's datagrams. See `crossbyte.net.rtc.PeerChannels`, and
+	 * `fromSignalling` for a connection the application already has.
 	 *
 	 * A `tls://` or `wss://` connection verifies the server's certificate
 	 * against the system's trust store, and presents none of its own. `tls`
@@ -145,13 +158,17 @@ abstract NetConnection(NetConnectionBase) from NetConnectionBase to NetConnectio
 	 * @throws crossbyte.errors.ArgumentError For `local://`, when no listener
 	 * took the connection in that time, where the other transports report a
 	 * failed connect through `onError` and `onClose` alone. For `tls` given
-	 * with a scheme that is not `tls://` or `wss://`, which would not use it,
-	 * and for a certificate in it without its key.
+	 * with a scheme that is not `tls://`, `wss://` or `webrtc+wss://`, which
+	 * would not use it, and for a certificate in it without its key. For
+	 * `webrtc+` where WebRTC cannot run (`PeerChannels.isSupported`).
 	 */
 	public inline function new(uri:String, ?onData:ByteArrayInput->Void, ?onReady:Void->Void, ?onClose:Reason->Void, ?onError:Reason->Void,
 			readEnabled:Bool = false #if !(js && !nodejs), ?tls:TLSOptions #end):Void {
 		var endpoint:Endpoint = parseUrl(uri);
 		var protocol:Protocol = endpoint.protocol;
+		if (protocol == WEBRTC) {
+			@:privateAccess RTCConnection.__requireSupport();
+		}
 		#if !(js && !nodejs)
 		__checkTls(uri, endpoint, tls);
 		#else
@@ -210,6 +227,14 @@ abstract NetConnection(NetConnectionBase) from NetConnectionBase to NetConnectio
 				connection.connect(endpoint.address);
 				new NetConnectionAdapter(connection);
 			#end
+			case WEBRTC:
+				var nc = __dialWebRTC(endpoint #if !(js && !nodejs), tls #end);
+				nc.onData = onData;
+				nc.onClose = onClose;
+				nc.onReady = onReady;
+				nc.onError = onError;
+				nc.readEnabled = readEnabled;
+				nc;
 			#if (js && !nodejs)
 			// In a page a Socket is the page's own WebSocket, so a ws:// or
 			// wss:// URL is a Socket dialled with that scheme.
@@ -252,13 +277,28 @@ abstract NetConnection(NetConnectionBase) from NetConnectionBase to NetConnectio
 
 	@:noCompletion private static function __unsupported(uri:String):String {
 		#if (js && !nodejs)
-		return 'NetConnection cannot connect to $uri: in a browser it takes tcp://, ws:// and wss:// (each a WebSocket to the server).';
+		return 'NetConnection cannot connect to $uri: in a browser it takes tcp://, ws:// and wss:// (each a WebSocket to the server), and webrtc+ws:// and webrtc+wss://.';
 		#elseif js
-		return 'NetConnection cannot connect to $uri: it takes tcp://, tls://, ws://, wss:// and rudp:// (local:// is native only).';
+		return 'NetConnection cannot connect to $uri: it takes tcp://, tls://, ws://, wss:// and rudp:// (local://, webrtc+ws:// and webrtc+wss:// are native only).';
 		#else
-		return 'NetConnection cannot connect to $uri: it takes tcp://, tls://, ws://, wss://, rudp:// and local://'
-			+ (LocalConnection.isSupported ? '.' : ' (local:// native only).');
+		return 'NetConnection cannot connect to $uri: it takes tcp://, tls://, ws://, wss://, rudp://, local://, webrtc+ws:// and webrtc+wss://'
+			+ (LocalConnection.isSupported ? '.' : ' (local:// and webrtc+ native only).');
 		#end
+	}
+
+	/**
+		A WebRTC connection offered over a WebSocket to `endpoint`; out of
+		the inlined constructor, which cannot make a `NetConnection` itself.
+	**/
+	@:noCompletion private static function __dialWebRTC(endpoint:Endpoint #if !(js && !nodejs), tls:Null<TLSOptions> #end):RTCConnection {
+		return RTCConnection.dial(new NetConnection(__signallingUri(endpoint) #if !(js && !nodejs), null, null, null, null, false, tls #end), endpoint.address,
+			endpoint.port);
+	}
+
+	/** The WebSocket a `webrtc+ws://` or `webrtc+wss://` endpoint is signalled over. **/
+	@:noCompletion private static function __signallingUri(endpoint:Endpoint):String {
+		final host:String = endpoint.address.indexOf(":") >= 0 ? "[" + endpoint.address + "]" : endpoint.address;
+		return (endpoint.secure ? "wss://" : "ws://") + host + ":" + endpoint.port + endpoint.resource;
 	}
 
 	#if !(js && !nodejs)
@@ -267,8 +307,8 @@ abstract NetConnection(NetConnectionBase) from NetConnectionBase to NetConnectio
 		if (tls == null) {
 			return;
 		}
-		if (!endpoint.secure || (endpoint.protocol != TCP && endpoint.protocol != WEBSOCKET)) {
-			throw new crossbyte.errors.ArgumentError("Only a tls:// or wss:// connection takes TLS options; " + uri + " would not use them.");
+		if (!endpoint.secure || (endpoint.protocol != TCP && endpoint.protocol != WEBSOCKET && endpoint.protocol != WEBRTC)) {
+			throw new crossbyte.errors.ArgumentError("Only a tls://, wss:// or webrtc+wss:// connection takes TLS options; " + uri + " would not use them.");
 		}
 		if ((tls.certificate == null) != (tls.key == null)) {
 			throw new crossbyte.errors.ArgumentError("A client certificate needs its key, and a key its certificate.");
@@ -510,6 +550,56 @@ abstract NetConnection(NetConnectionBase) from NetConnectionBase to NetConnectio
 	#end
 
 	#end
+
+	/**
+		Returns the peer connection and data channels when this connection
+		uses `Protocol.WEBRTC`, as `expose()` does, and null otherwise.
+	**/
+	public static function toPeerChannels(connection:NetConnection):Null<PeerChannels> {
+		if (connection.protocol == WEBRTC) {
+			final base:NetConnectionBase = connection;
+			if (Std.isOfType(base, RTCConnection)) {
+				return (cast base : RTCConnection).channels;
+			}
+		}
+		return null;
+	}
+
+	/**
+		A WebRTC connection negotiated over `signalling`, a connection the
+		application already has to a WebRTC host: the other end handed to
+		`NetHost.acceptSignalling`, or accepted by a `NetHost` made from a
+		`webrtc+ws://` or `webrtc+wss://` URI. Any transport carries it.
+
+		`signalling` is the new connection's from now on: it reads the
+		exchange from it (set no `onData` of your own meanwhile, and make no
+		`RPCSession` on it), and closes it once the data channels are open, or
+		once the connection fails. Wait for anything sent on it before to
+		have been answered first, so nothing else is in it when the offer
+		goes. It may still be connecting: the offer goes once it is up.
+
+		A client connected to its game's host over a WebSocket, `lobby`,
+		moves to WebRTC once the host has said it will take the offer there:
+
+		```haxe
+		// Given lobby:NetConnection.
+		var game = NetConnection.fromSignalling(lobby);
+		game.onReady = () -> trace("WebRTC is up");
+		```
+
+		@throws crossbyte.errors.ArgumentError Where WebRTC cannot run
+			(`PeerChannels.isSupported`), and for no `signalling`.
+	**/
+	public static function fromSignalling(signalling:NetConnection, ?onData:ByteArrayInput->Void, ?onReady:Void->Void, ?onClose:Reason->Void,
+			?onError:Reason->Void, readEnabled:Bool = false):NetConnection {
+		var nc = RTCConnection.dial(signalling);
+		nc.onData = onData;
+		nc.onClose = onClose;
+		nc.onReady = onReady;
+		nc.onError = onError;
+		nc.readEnabled = readEnabled;
+		return nc;
+	}
 
 	@:from
 	/** Wraps an existing TCP socket as a `NetConnection`. */

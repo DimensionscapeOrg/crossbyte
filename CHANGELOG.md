@@ -4,6 +4,48 @@ All notable changes to CrossByte will be documented in this file.
 
 ## Unreleased
 
+### Added
+
+#### Networking
+
+- WebRTC behind `NetConnection` and `NetHost`: `webrtc+ws://` and
+  `webrtc+wss://`, natively and in a browser, as `Protocol.WEBRTC` and
+  `Transport.WEBRTC`. A connection made from one opens the WebSocket the
+  rest of the URI names (`webrtc+wss://play.example.com/rtc` signals over
+  `wss://play.example.com/rtc`), offers over it, and is ready once two data
+  channels to the host are open, when the WebSocket is closed: no
+  signalling server of its own. `send` goes on a reliable, ordered
+  channel; an RPC call given `DeliveryMode.UNRELIABLE` or
+  `DeliveryMode.sequenced` goes on an unordered one that retransmits
+  nothing, a sequenced message older than one delivered on its channel
+  dropped, as over reliable UDP: the lossy channel a browser player can
+  have. In a page it runs on the page's `RTCPeerConnection`, natively on
+  `PeerConnection`; elsewhere `PeerChannels.isSupported` is false and the
+  URI is refused as it is made. A host made from one listens on the URI's
+  port twice, TCP for its peers' WebSocket and UDP for their data
+  channels, on one `PeerConnectionHost` they share, and has `onAccept`
+  given each peer once its channels are open; bound to a wildcard it gives
+  its peers the address carrying the default route, and
+  `NetHost.toPeerConnectionHost` takes a public address it cannot see.
+  `NetConnection.fromSignalling` and `NetHost.acceptSignalling` move a
+  connection the application already has (a client's WebSocket, say) to
+  WebRTC, and `NetHost.fromPeerConnectionHost` makes a host on a
+  `PeerConnectionHost` of the application's own, with any signalling host
+  or none. `NetConnection.toPeerChannels` hands over the peer connection
+  and both channels. See docs/webrtc.md.
+
+### Upgrading from 1.0.2
+
+#### Networking
+
+- `Protocol` has a value more, `WEBRTC`, and `Transport` a case more,
+  `WEBRTC(channels)`, on every target. A `switch` over either with no
+  `default` case no longer compiles until it handles them or has one. The
+  cases `Transport` has already differ by target (a page has had `TCP`
+  alone), so a switch meant to build everywhere has one already; both now
+  say to match them with a `default`, which keeps a transport added later
+  from breaking a build.
+
 ## 1.0.2 - 2026-11-26
 
 ### Added

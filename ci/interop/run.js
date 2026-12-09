@@ -39,6 +39,9 @@ const readline = require('readline');
 let PORT = 0;
 const ROOT = __dirname;
 const PEER = path.join(__dirname, '..', '..', 'export', 'interop', 'BrowserInteropPeer.exe');
+// CrossByte built for the browser, for the NetConnection case: the page half
+// of a page dialling a NetHost over webrtc+ws://.
+const CLIENT = path.join(__dirname, '..', '..', 'export', 'interop', 'client.js');
 const TIMEOUT_MS = 60000;
 
 let puppeteer;
@@ -65,13 +68,15 @@ const server = http.createServer((request, response) => {
     return;
   }
 
-  fs.readFile(path.join(ROOT, requested === '/' ? 'index.html' : requested), (error, body) => {
+  const file = requested === '/client.js' ? CLIENT : path.join(ROOT, requested === '/' ? 'index.html' : requested);
+
+  fs.readFile(file, (error, body) => {
     if (error) {
       response.writeHead(404);
       response.end('not found');
       return;
     }
-    response.writeHead(200, { 'Content-Type': 'text/html' });
+    response.writeHead(200, { 'Content-Type': path.extname(file) === '.js' ? 'text/javascript' : 'text/html' });
     response.end(body);
   });
 });
@@ -515,6 +520,87 @@ async function crossbyteOffers(page, mdns, shared) {
   }
 }
 
+/**
+ * CrossByte on both ends, with the browser's own RTCPeerConnection between
+ * them: a page's NetConnection dials a native NetHost with webrtc+ws://, as a
+ * browser player dials a game server. The host listens on a wildcard, as a
+ * server does, so the address it gives the page is the one carrying the
+ * default route, and the page hides its own behind mDNS names, as every
+ * visitor's browser does.
+ *
+ * Asserted: the page's connection comes up as WebRTC, signalled over the
+ * WebSocket the URI names; five reliable messages arrive whole and in order
+ * and are echoed; an unreliable and two sequenced ones reach the host; the
+ * host's unreliable and sequenced answers reach the page without the byte
+ * that says which they are; and the page closing is the host's disconnect,
+ * as Closed.
+ */
+async function pageDialsNetHost(page) {
+  console.log('\n=== a page\'s NetConnection dials a NetHost over webrtc+ws:// ===');
+
+  const peer = startPeer({ mode: 'nethost' });
+
+  try {
+    const listening = await peer.wait('listening', 15000);
+    await page.goto('http://127.0.0.1:' + PORT + '/netconnection.html', { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction('typeof window.__dialNetConnection === "function"', { timeout: 10000 });
+    await page.evaluate(url => window.__dialNetConnection(url), 'webrtc+ws://127.0.0.1:' + listening.port + '/rtc');
+
+    await page.waitForFunction('window.__netconnection.ready || window.__netconnection.closed !== null || window.__netconnection.failed !== null',
+      { timeout: TIMEOUT_MS });
+    let state = await page.evaluate('window.__netconnection');
+
+    if (!state.ready) {
+      throw new Error('the page\'s NetConnection never came up: ' + JSON.stringify(state));
+    }
+
+    if (state.protocol !== 'WebRTC') {
+      throw new Error('the page\'s NetConnection came up as ' + state.protocol + ', not WebRTC');
+    }
+
+    await peer.wait('accepted', 10000);
+
+    const expected = ['echo:r0', 'echo:r1', 'echo:r2', 'echo:r3', 'echo:r4', 'echo:u', 'echo:s0', 'echo:s1', 'lossy:back', 'sequenced:back'];
+    await page.waitForFunction(wanted => wanted.every(text => window.__netconnection.heard.indexOf(text) >= 0),
+      { timeout: 15000 }, expected).catch(() => {});
+    state = await page.evaluate('window.__netconnection');
+
+    const missing = expected.filter(text => state.heard.indexOf(text) < 0);
+    if (missing.length > 0) {
+      throw new Error('the page never heard ' + JSON.stringify(missing) + '; it heard ' + JSON.stringify(state.heard));
+    }
+
+    const unknown = state.heard.filter(text => expected.indexOf(text) < 0);
+    if (unknown.length > 0) {
+      throw new Error('the page heard messages nobody sent, a header left on one perhaps: ' + JSON.stringify(unknown));
+    }
+
+    const reliable = state.heard.filter(text => /^echo:r\d$/.test(text));
+    if (JSON.stringify(reliable) !== JSON.stringify(expected.slice(0, 5))) {
+      throw new Error('the reliable channel delivered ' + JSON.stringify(reliable) + ', not the five in order');
+    }
+
+    console.log('  passed: came up as WebRTC through ' + state.remote + ', signalled over the URI\'s WebSocket');
+    console.log('  passed: reliable messages whole and in order, and unreliable and sequenced ones both ways');
+
+    await page.evaluate('window.__closeNetConnection()');
+    const gone = await peer.wait('disconnected', 15000).catch(() => null);
+
+    if (!gone || gone.reason !== 'Closed') {
+      throw new Error('the page closed its connection and the host heard ' + JSON.stringify(gone));
+    }
+
+    state = await page.evaluate('window.__netconnection');
+    if (state.closed !== 'Closed' || state.errors.length > 0) {
+      throw new Error('the page\'s own connection ended as ' + JSON.stringify(state));
+    }
+
+    console.log('  passed: the page closing was the host\'s disconnect, as Closed');
+  } finally {
+    peer.kill();
+  }
+}
+
 (async () => {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   PORT = server.address().port;
@@ -571,6 +657,35 @@ async function crossbyteOffers(page, mdns, shared) {
     await browser.close();
   }
 
+  // CrossByte in the page too, through NetConnection: once, against the
+  // browser every visitor runs, hiding its addresses.
+  {
+    console.log('\n########  a page running CrossByte, hiding its addresses  ########');
+
+    const browser = await puppeteer.launch({ args: ['--no-sandbox', '--disable-dev-shm-usage'] });
+    const page = await browser.newPage();
+    const pageErrors = [];
+    page.on('pageerror', error => pageErrors.push(String(error)));
+    page.on('console', message => {
+      if (message.type() === 'error') pageErrors.push('console.error: ' + message.text());
+    });
+
+    try {
+      await pageDialsNetHost(page);
+
+      if (pageErrors.length > 0) {
+        throw new Error('the page reported errors:\n  ' + pageErrors.join('\n  '));
+      }
+    } catch (error) {
+      failed = failed || error.message;
+      console.error('\nFAILED (pageDialsNetHost): ' + error.message);
+      if (pageErrors.length) console.error('page errors:\n  ' + pageErrors.join('\n  '));
+    }
+
+    await page.close();
+    await browser.close();
+  }
+
   server.close();
 
   if (failed) {
@@ -584,5 +699,7 @@ async function crossbyteOffers(page, mdns, shared) {
   console.log('  exchanged messages, in both directions and both role pairings,');
   console.log('  against a browser publishing its addresses and one hiding them,');
   console.log('  and with CrossByte on a socket of its own and on a shared one;');
-  console.log('  and each end closed a channel that the other then closed too.');
+  console.log('  and each end closed a channel that the other then closed too;');
+  console.log('  and a page running CrossByte dialled a NetHost over webrtc+ws://,');
+  console.log('  and carried reliable, unreliable and sequenced messages both ways.');
 })();

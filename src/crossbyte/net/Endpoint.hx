@@ -13,9 +13,12 @@ class Endpoint {
 	public var address:String;
 	/** Explicit or inferred port number. */
 	public var port:Int;
-	/** `true` when the original URI asked for TLS: `tls://` (TCP with TLS) or `wss://`. */
+	/**
+		`true` when the original URI asked for TLS: `tls://` (TCP with TLS),
+		`wss://`, or `webrtc+wss://`, whose signalling is a `wss://` WebSocket.
+	**/
 	public var secure:Bool = false;
-	/** WebSocket resource path including query string when present. */
+	/** WebSocket resource path including query string when present: a `ws://`, `wss://` or `webrtc+` one's. */
 	public var resource:String = "";
 }
 
@@ -23,10 +26,13 @@ class Endpoint {
  * Parses a transport URI into an `Endpoint`.
  *
  * Supports `tcp://`, `tls://` (TCP with TLS), `rudp://`, `local://`, `ws://`,
- * and `wss://`. TCP, TLS and RUDP endpoints require an explicit port and do not accept path or query
- * components. `local://` endpoints treat the remainder as a local pipe name.
- * WebSocket endpoints accept optional paths and infer port `80` or
- * `443` when omitted.
+ * `wss://`, `webrtc+ws://` and `webrtc+wss://`. TCP, TLS and RUDP endpoints
+ * require an explicit port and do not accept path or query components.
+ * `local://` endpoints treat the remainder as a local pipe name. WebSocket
+ * endpoints accept optional paths and infer port `80` or `443` when omitted,
+ * and so do the WebRTC ones, which are signalled over the WebSocket the rest
+ * of the URI names: `webrtc+wss://play.example.com/rtc` is `Protocol.WEBRTC`,
+ * `secure`, port 443, resource `/rtc`.
  *
  * Port 0 is refused: it names nowhere to connect to. A `NetHost` made from
  * a URI reads it as a port the system chooses, as `ServerSocket.bind(0)`
@@ -93,8 +99,13 @@ function parseUrl(input:String, defaultProtocol:Protocol = Protocol.TCP, ?endpoi
 			case "wss":
 				proto = Protocol.WEBSOCKET;
 				wasWss = true;
+			case "webrtc+ws":
+				proto = Protocol.WEBRTC;
+			case "webrtc+wss":
+				proto = Protocol.WEBRTC;
+				wasWss = true;
 			default:
-				throw 'unknown scheme "$scheme" (tcp, tls, ws, wss, rudp and local are known)';
+				throw 'unknown scheme "$scheme" (tcp, tls, ws, wss, webrtc+ws, webrtc+wss, rudp and local are known)';
 		}
 	}
 
@@ -160,14 +171,17 @@ function parseUrl(input:String, defaultProtocol:Protocol = Protocol.TCP, ?endpoi
 		throw "empty host";
 	}
 
+	// A WebRTC endpoint is reached through the WebSocket it is signalled
+	// over, and takes that WebSocket's path, query and default port.
+	var signalled:Bool = proto == Protocol.WEBSOCKET || proto == Protocol.WEBRTC;
 	var resource = "";
-	if (proto == Protocol.WEBSOCKET) {
+	if (signalled) {
 		resource = __parseWebSocketResource(tail);
 	} else if (tail.length > 0) {
-		throw "a path or query is taken only by ws:// and wss://";
+		throw "a path or query is taken only by ws://, wss://, webrtc+ws:// and webrtc+wss://";
 	}
 
-	if (proto == Protocol.WEBSOCKET) {
+	if (signalled) {
 		if (port < 0) {
 			port = wasWss ? 443 : 80;
 		}

@@ -408,3 +408,14 @@ What one packet can make it do is bounded by the packet. One SACK is read a pack
 FORWARD TSN finds the streams it gives up on by the TSN each starts at, and walks a stream by the shorter of the
 range it names and what the stream holds. HEARTBEATs and stream-reset requests draw one packet of answers. No more
 than 16,384 fragments go past the peer's cumulative acknowledgement; the rest wait, counted in `bufferedAmount`.
+
+A `NetHost` made from a `webrtc+ws://` or `webrtc+wss://` URI ([webrtc.md](webrtc.md)) bounds its peers as
+the other hosts bound theirs, and its signalling WebSocket is a `ServerWebSocket` with that class's limits:
+
+| On the host or its connections | Default | Bounds |
+| --- | --- | --- |
+| `maxConnections` | 10,000 | peers held at once, those still coming up included; one past it is told so over signalling, which is then closed, and counted in `refusedConnections` |
+| `maxConnectionsPerAddress` | none | peers held from one address, by where its signalling came from; refused likewise |
+| `connectTimeout` | 30 s | a peer's signalling arriving until both its channels are open; past it the peer and its signalling are closed |
+| a signalling frame | 64 KiB | one offer, answer or candidate; a larger one ends that peer's connection |
+| held unread | 8 MiB | reliable messages waiting for a reader (before `onAccept` sets one, or with `readEnabled` off); past it the connection ends with `Reason.Overflow` |

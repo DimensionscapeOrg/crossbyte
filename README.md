@@ -282,6 +282,10 @@ what a session and a message cost.
 - `PeerConnection` and `DataChannel`: the full stack, ICE to SCTP over DTLS, interoperable with a browser's
   `RTCPeerConnection` in either signalling direction. Native only, since DTLS needs mbedTLS. A server holding many
   peers puts them on one port with `PeerConnectionHost`.
+- WebRTC behind `NetConnection` and `NetHost`: `webrtc+ws://` and `webrtc+wss://`, signalled over the WebSocket the
+  URI names, with a reliable channel for `send` and an unreliable one for `DeliveryMode.UNRELIABLE` and
+  `DeliveryMode.sequenced`. The lossy channel a browser player can have, natively and in a page; see
+  [docs/webrtc.md](docs/webrtc.md).
 - `StunClient` and reflexive gathering, so a peer behind NAT learns the address the world sees, and RFC 5780's tests
   (`classifyMapping`, `classifyFiltering`) for what kind of NAT is in the way.
 - `TurnClient` and relayed candidates for the peers no direct path reaches.
@@ -309,7 +313,7 @@ connection.ready.then(_ -> {
 ### RPC
 
 Calls described as a Haxe interface, encoded and dispatched by code a macro generates: no reflection, no field
-names on the wire. RPC runs over any `NetConnection` (TCP, WebSocket, reliable UDP, local IPC) on every target.
+names on the wire. RPC runs over any `NetConnection` (TCP, WebSocket, reliable UDP, WebRTC, local IPC) on every target.
 
 ```haxe
 import crossbyte.net.NetConnection;
@@ -444,6 +448,7 @@ game server with bots that checks itself.
 - [Events](docs/events.md)
 - [What a peer can cost: server limits](docs/limits.md)
 - [Reliable UDP](docs/reliable-udp.md)
+- [WebRTC behind NetConnection](docs/webrtc.md)
 - [RPC](docs/rpc.md)
 - [Databases](docs/data.md)
 - [Targets](docs/targets.md)

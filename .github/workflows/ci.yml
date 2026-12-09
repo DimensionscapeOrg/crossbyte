@@ -867,6 +867,7 @@ jobs:
           node ci/browser/run.js
           if ($LASTEXITCODE -ne 0) { Write-Host ("::error::node ci/browser/run.js exited with code {0} (0x{0:X8})" -f $LASTEXITCODE); exit 1 }
 
+      # The native peer, and the page client for the NetConnection case.
       - name: Build the browser interop peer
         run: haxe ci/browser-interop.hxml
 
@@ -885,7 +886,9 @@ jobs:
       # browser publishing its addresses and one hiding them behind .local mDNS
       # names. The hiding one is the browser every visitor actually runs, and
       # the only configuration where the path has to be learned from an
-      # incoming check rather than dialled.
+      # incoming check rather than dialled. Then once more with CrossByte in
+      # the page too: a page's NetConnection dialling the peer's NetHost over
+      # webrtc+ws://, as a browser player dials a game server.
       - name: Interoperate with a real browser
         run: |
           node ci/interop/run.js

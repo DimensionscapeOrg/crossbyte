@@ -40,6 +40,7 @@ abstract class NetConnectionBase implements CloseObservable {
 		The bytes sent on this connection that have not gone yet: over TCP and
 		WebSocket what waits in the socket's output buffer (on Node, Node's
 		queue too), over reliable UDP what the congestion window holds back,
+		over WebRTC what its data channels hold unsent (`bufferedAmount`),
 		over local IPC what the peer has not taken. 0 for a connection of the
 		application's own, which says nothing of its buffer.
 

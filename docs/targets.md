@@ -71,7 +71,9 @@ blocking driver cannot run there. A socket keeps its buffers' storage when idle.
 A plain `--js` build, without `hxnodejs`, runs in a page. Make the application with `Application`, as on any other
 target; the runtime runs on the page's own event loop. A page connects and cannot listen: a `Socket` is the page's
 WebSocket, so `NetConnection` takes `ws://` and `wss://` (and `tcp://`, the same thing), and its server is a
-`ServerWebSocket` or a `NetHost` made from a `ws://` or `wss://` URI. RPC, timers and events work as
+`ServerWebSocket` or a `NetHost` made from a `ws://` or `wss://` URI. It takes `webrtc+ws://` and `webrtc+wss://`
+too, over the page's `RTCPeerConnection`, to a native `NetHost` made from the same URI: the one way a page has to
+send a message that need not arrive (see [webrtc.md](webrtc.md)). RPC, timers and events work as
 elsewhere. Files, UDP, reliable UDP, IPC, threads and databases are not there.
 
 ## PHP

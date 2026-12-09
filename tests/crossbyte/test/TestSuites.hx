@@ -355,6 +355,9 @@ class TestSuites {
 		runner.addCase(new crossbyte.net.rtc.PeerConnectionGatheringTest());
 		runner.addCase(new crossbyte.net.rtc.PeerConnectionRelayTest());
 		runner.addCase(new crossbyte.net.rtc.PeerConnectionHostTest());
+		// WebRTC behind NetConnection and NetHost: a webrtc+ws:// host and a
+		// connection dialled to it, signalled over the WebSocket the URI names.
+		runner.addCase(new crossbyte.net.rtc.NetConnectionWebRTCTest());
 		// Needs no guard here: this group never runs on a JavaScript target,
 		// and everywhere it does run the class exists. Its first case is the
 		// one that matters most: it asserts that the support flag and the

@@ -41,6 +41,31 @@ class NetConnectionSchemeTest extends utest.Test {
 		}
 	}
 
+	/**
+		Where WebRTC cannot run, `webrtc+ws://` is refused as it is made,
+		saying where it can, rather than failing later; where it can, it is
+		taken (`NetConnectionWebRTCTest` carries it).
+	**/
+	public function testWebRtcIsRefusedWhereItCannotRun():Void {
+		if (crossbyte.net.rtc.PeerChannels.isSupported) {
+			Assert.isTrue(crossbyte.net.rtc.PeerChannels.isSupported);
+			return;
+		}
+		var message = refusal(() -> new NetConnection("webrtc+ws://127.0.0.1:7000/rtc"));
+		Assert.notNull(message, "webrtc+ws:// was not refused with an ArgumentError where WebRTC cannot run");
+		if (message != null) {
+			Assert.isTrue(message.indexOf("PeerChannels.isSupported") >= 0 || message.indexOf("RTCPeerConnection") >= 0,
+				'what WebRTC needs is not said: $message');
+		}
+		#if !(js && !nodejs)
+		var hostMessage = refusal(() -> new NetHost("webrtc+ws://127.0.0.1:0/rtc"));
+		Assert.notNull(hostMessage, "a webrtc+ws:// host was not refused with an ArgumentError where WebRTC cannot run");
+		if (hostMessage != null) {
+			Assert.isTrue(hostMessage.indexOf("PeerChannels.isSupported") >= 0, 'what WebRTC needs is not said: $hostMessage');
+		}
+		#end
+	}
+
 	#if !(js && !nodejs)
 	public function testAHostOnASchemeItCannotListenOnSaysWhatTo():Void {
 		var message = refusal(() -> new NetHost("local://some-name"));

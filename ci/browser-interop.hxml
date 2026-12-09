@@ -15,3 +15,14 @@
 -D HXCPP_M64
 -main BrowserInteropPeer
 --cpp export/interop
+
+--next
+
+# And the page half of its NetConnection case: CrossByte in the browser,
+# dialling the peer's webrtc+ws:// NetHost as a browser player would.
+-cp src
+--macro crossbyte._internal.macro.StdOverrides.use()
+-lib emitter
+-cp tests/interop
+-main BrowserNetConnectionClient
+--js export/interop/client.js

@@ -111,6 +111,7 @@ const STANDALONE = [
   'src/crossbyte/net/rtc/DtlsCertificate.hx',
   'src/crossbyte/net/rtc/DtlsTransport.hx',
   'src/crossbyte/net/rtc/PeerConnection.hx',
+  'src/crossbyte/net/rtc/PeerChannels.hx',
   'src/crossbyte/rpc/Float32.hx',
   'src/crossbyte/rpc/Int16.hx',
   'src/crossbyte/rpc/Int8.hx',
@@ -147,6 +148,7 @@ const GUIDES = [
   'docs/runtime.md',
   'docs/targets.md',
   'docs/testing.md',
+  'docs/webrtc.md',
 ];
 
 // Every fenced block of one of `languages`, with the 1-based line its body

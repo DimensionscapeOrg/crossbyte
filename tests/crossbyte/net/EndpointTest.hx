@@ -1,6 +1,7 @@
 package crossbyte.net;
 
 import crossbyte.net.Endpoint.parseUrl;
+import crossbyte.net.Endpoint.__parseListenUrl;
 import utest.Assert;
 
 class EndpointTest extends utest.Test {
@@ -21,6 +22,57 @@ class EndpointTest extends utest.Test {
 		Assert.equals(80, endpoint.port);
 		Assert.isFalse(endpoint.secure);
 		Assert.equals("/?token=1", endpoint.resource);
+	}
+
+	/**
+		A WebRTC endpoint is reached through the WebSocket it is signalled
+		over: that WebSocket's path, query and default port, and `secure`
+		for `webrtc+wss://`, which signals over `wss://`.
+	**/
+	public function testParsesWebRtcEndpointsAsTheirSignallingWebSocket():Void {
+		var secure = parseUrl("webrtc+wss://play.example.com/rtc?realm=1#ignored");
+
+		Assert.equals(Protocol.WEBRTC, secure.protocol);
+		Assert.equals("play.example.com", secure.address);
+		Assert.equals(443, secure.port);
+		Assert.isTrue(secure.secure);
+		Assert.equals("/rtc?realm=1", secure.resource);
+
+		var plain = parseUrl("WEBRTC+WS://127.0.0.1:7000");
+
+		Assert.equals(Protocol.WEBRTC, plain.protocol);
+		Assert.equals("127.0.0.1", plain.address);
+		Assert.equals(7000, plain.port);
+		Assert.isFalse(plain.secure);
+		Assert.equals("/", plain.resource);
+
+		Assert.equals(80, parseUrl("webrtc+ws://example.com").port);
+
+		var v6 = parseUrl("webrtc+ws://[::1]:7000/rtc");
+		Assert.equals("::1", v6.address);
+		Assert.equals("/rtc", v6.resource);
+	}
+
+	public function testRefusesAWebRtcEndpointOnPortZeroToDialAndTakesItToListen():Void {
+		Assert.isTrue(throwsParseError(() -> parseUrl("webrtc+ws://127.0.0.1:0")));
+		Assert.equals(0, __parseListenUrl("webrtc+ws://127.0.0.1:0").port);
+	}
+
+	public function testAnUnknownSchemeNamesTheWebRtcOnes():Void {
+		var message:String = null;
+		try {
+			parseUrl("webrtc://127.0.0.1:7000");
+		} catch (error:crossbyte.errors.ArgumentError) {
+			message = error.message;
+		}
+		Assert.notNull(message, "webrtc:// alone was taken: it says nothing of the WebSocket it is signalled over");
+		if (message != null) {
+			Assert.isTrue(message.indexOf("webrtc+ws") >= 0 && message.indexOf("webrtc+wss") >= 0, 'the WebRTC schemes are not named: $message');
+		}
+	}
+
+	public function testNamesTheWebRtcProtocol():Void {
+		Assert.equals("WebRTC", (Protocol.WEBRTC : Protocol).toString());
 	}
 
 	public function testRejectsTcpUdpAndRudpPaths():Void {

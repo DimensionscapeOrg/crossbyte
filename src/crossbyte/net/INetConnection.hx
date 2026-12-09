@@ -35,8 +35,8 @@ interface INetConnection {
 
 		What it is handed is the application's to keep, unlike an event's
 		payload: over TCP and WebSocket the connection's own input, read
-		from as bytes arrive, and over reliable UDP and local IPC a message
-		of its own.
+		from as bytes arrive, and over reliable UDP, WebRTC and local IPC a
+		message of its own.
 	**/
 	public var onData(get, set):ByteArrayInput->Void;
 	/**

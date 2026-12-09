@@ -56,6 +56,11 @@ class BrowserInteropPeer {
 		var instruction:Dynamic = haxe.Json.parse(Sys.stdin().readLine());
 		shared = instruction.host == true;
 
+		if (instruction.mode == "nethost") {
+			serveNetHost();
+			return;
+		}
+
 		if (instruction.mode == "offer") {
 			offerToBrowser();
 		} else {
@@ -557,6 +562,54 @@ class BrowserInteropPeer {
 	}
 
 	/** One JSON object per line, flushed, because the harness reads by line. **/
+	/**
+		A `webrtc+ws://` `NetHost` on a wildcard, as a game server listens,
+		for a page's `NetConnection` (`BrowserNetConnectionClient`): it echoes
+		each message reliably, prefixed `echo:`, answers `lossy-please` on
+		the unreliable channel, once unreliable and once sequenced, and says
+		how the connection ended.
+	**/
+	static function serveNetHost():Void {
+		var ended = false;
+		var host = new crossbyte.net.NetHost("webrtc+ws://0.0.0.0:0/rtc", function(connection:crossbyte.net.INetConnection):Void {
+			say({event: "accepted", remote: connection.remoteAddress + ":" + connection.remotePort});
+			connection.onData = function(input:crossbyte.io.ByteArrayInput):Void {
+				var message:ByteArray = cast input;
+				var text = message.readUtfBytes(message.bytesAvailable);
+				if (text == "lossy-please") {
+					var base:crossbyte.net.NetConnectionBase = cast connection;
+					base.__sendWith(utf8("lossy:back"), crossbyte.net.DeliveryMode.UNRELIABLE);
+					base.__sendWith(utf8("sequenced:back"), crossbyte.net.DeliveryMode.sequenced(0));
+				} else {
+					connection.send(utf8("echo:" + text));
+				}
+			};
+			connection.readEnabled = true;
+		}, function(_, reason:crossbyte.net.Reason):Void {
+			say({event: "disconnected", reason: Std.string(reason)});
+			ended = true;
+		}, function(reason:crossbyte.net.Reason):Void {
+			say({event: "host-error", reason: Std.string(reason)});
+		}, true);
+		say({event: "listening", port: host.localPort});
+
+		var runtime = CrossByte.current();
+		var deadline = haxe.Timer.stamp() + 90;
+		while (!ended && haxe.Timer.stamp() < deadline) {
+			runtime.pump(1 / 60, 0);
+			crossbyte.sys.System.sleep(0.001);
+		}
+		host.close();
+		say({event: "done", ended: ended});
+	}
+
+	static function utf8(text:String):ByteArray {
+		var bytes = new ByteArray();
+		bytes.writeUtfBytes(text);
+		bytes.position = 0;
+		return bytes;
+	}
+
 	static function say(value:Dynamic):Void {
 		Sys.stdout().writeString(haxe.Json.stringify(value) + "\n");
 		Sys.stdout().flush();
