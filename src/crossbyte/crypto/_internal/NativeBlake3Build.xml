@@ -46,6 +46,13 @@
 		<compilerflag value="-DBLAKE3_NO_SSE2" if="CROSSBYTE_BLAKE3_NO_SIMD"/>
 		<compilerflag value="-DBLAKE3_NO_SSE41" if="CROSSBYTE_BLAKE3_NO_SIMD"/>
 		<compilerflag value="-DBLAKE3_NO_AVX2" if="CROSSBYTE_BLAKE3_NO_SIMD"/>
+		<!--
+			BLAKE3 takes its NEON code up by itself on 64-bit ARM, and
+			blake3_neon.c is not vendored here, so an arm64 build (a phone,
+			an Apple Silicon Mac) did not link. The portable code gives the
+			same bytes, slower; vendoring blake3_neon.c would undo this.
+		-->
+		<compilerflag value="-DBLAKE3_USE_NEON=0" if="HXCPP_ARM64"/>
 
 		<file name="${this_dir}/NativeBlake3.cpp"/>
 		<file name="${CROSSBYTE_BLAKE3_DIR}/blake3.c"/>

@@ -6,7 +6,7 @@ usually through `isSupported`.
 
 ## Native (hxcpp)
 
-Windows, Linux and macOS. Native builds need the `production` branch of the
+Windows, Linux, macOS and Android ([below](#android)). Native builds need the `production` branch of the
 [`dimensionscape/hxcpp`](https://github.com/dimensionscape/hxcpp) fork:
 
 ```sh
@@ -45,6 +45,65 @@ Ctrl+C or `SIGTERM` handled by `ProcessLifecycle.installDefaultHandlers()`. A pr
 libhxcpp's
 [ProfileGuidedOptimisation.md](https://github.com/openfl/libhxcpp/blob/main/docs/ProfileGuidedOptimisation.md)
 covers the rest.
+
+## Android
+
+Proven on an Android emulator: API 30, x86_64, built with NDK 28.2. Not proven: API 34 (no emulator image for it booted
+where this was tested), a phone, and TLS, whose tests make their certificates with an `openssl` command a device does
+not have. The suite also builds for arm64.
+
+The proof is `tests/AndroidTestMain.hx`, run on the emulator as a program of its own: the portable suite, and the runtime,
+timer, event, data structure, IO, networking and RPC tests, with `NetConnection` and `RPCSession` over `tcp://` and
+`ws://` to a server on another machine.
+
+Where Android differs from Linux:
+
+- **No IPC.** `LocalConnection`, `SharedChannel` and `SharedObject` report `isSupported` as false and throw an
+  `IllegalOperationError` that says why: Android's C library has no `shm_open`, and an app has no `/tmp`.
+- **File creation times need API 30.** Below it, a file's creation time is not available.
+- **Connecting takes a spare descriptor.** Android marks each outgoing connection through its network daemon, over a
+  socket of its own, so a process with no descriptor left cannot connect.
+- **UDP receive buffers are small.** The system caps `receiveBufferSize` (about 512 KB on the emulator), so a larger burst
+  of datagrams is dropped unless it is read as it arrives.
+
+In a Lime app, nothing more is needed: `lime build android` compiles CrossByte into the app like any other library.
+
+### Running the suite on a device
+
+`ci/android-tests.hxml` builds it for an emulator (`AndroidTestMain-x86_64`), and `ci/android-tests-arm64.hxml` for a
+phone (`AndroidTestMain-64`). Both need `ANDROID_NDK_ROOT`. CI builds both, and runs neither, having no device.
+
+```sh
+haxe ci/android-tests.hxml
+adb shell mkdir -p /data/local/tmp/cb
+adb push export/android-tests/AndroidTestMain-x86_64 /data/local/tmp/cb/AndroidTestMain
+adb push export/android-tests/libcrossbyte_fakepq.so /data/local/tmp/cb/
+adb push export/android-tests/resources /data/local/tmp/cb/
+adb shell chmod 755 /data/local/tmp/cb/AndroidTestMain
+adb shell "cd /data/local/tmp/cb && LD_LIBRARY_PATH=. ./AndroidTestMain"
+```
+
+For the cases that leave the device, build and run the server on the machine it can reach, and name it with
+`CB_REMOTE_PEER`. An emulator reaches the machine it runs on at 10.0.2.2:
+
+```sh
+haxe ci/android-peer-server.hxml
+export/android-peer-server/AndroidPeerServer 47100
+adb shell "cd /data/local/tmp/cb && CB_REMOTE_PEER=10.0.2.2:47100 LD_LIBRARY_PATH=. ./AndroidTestMain"
+```
+
+utest counts a warning as a failure, and the TLS cases warn on a device, so a run that passes exits 1 reporting
+`errors: 0` and `failures: 0`. `--all` runs everything Windows CI does, including what Android does not have.
+
+### iOS
+
+Not proven: it needs a Mac to build and run on. Expect to need:
+
+- hxcpp's `iphoneos` and `iphonesim` builds with Xcode, and a program of its own like `AndroidTestMain`.
+- IPC refused as on Android: an app's sandbox has no shared `/tmp`, and names a POSIX shared memory object only inside
+  an app group.
+- Connections that end while the app is suspended, which iOS does soon after it leaves the screen: the client redials when
+  it returns, as `RPCSession.dial` does.
 
 ## JVM
 
