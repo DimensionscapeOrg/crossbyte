@@ -25,6 +25,10 @@
 #include <mach/mach.h>
 #include <sys/sysctl.h>
 #endif
+#if defined(__ANDROID__)
+#include <android/api-level.h>
+#include <sys/syscall.h>
+#endif
 
 // The file operations Haxe's standard library has no call for: replacing a
 // file atomically, flushing one to stable storage, measuring one past 2 GB,
@@ -311,7 +315,20 @@ double crossbyte_file_created(::String path) {
 
 	{
 		hx::AutoGCFreeZone zone;
+#if defined(__ANDROID__) && __ANDROID_API__ < 30
+		// Bionic declares statx() from API level 30, and an app's system call
+		// filter admits it from there too, so a build for an older level asks
+		// the kernel itself, and only on a device that will let it.
+		if (android_get_device_api_level() >= 30) {
+			status = static_cast<int>(syscall(__NR_statx, AT_FDCWD, file.c_str(), 0, STATX_BTIME, &info));
+		} else {
+			struct stat plain;
+			status = stat(file.c_str(), &plain);
+			info.stx_mask = 0;
+		}
+#else
 		status = statx(AT_FDCWD, file.c_str(), 0, STATX_BTIME, &info);
+#endif
 	}
 
 	if (status != 0) {

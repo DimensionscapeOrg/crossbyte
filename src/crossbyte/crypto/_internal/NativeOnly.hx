@@ -21,4 +21,9 @@ class NativeOnly {
 	public static function reason(feature:String):String {
 		return feature + " is only available natively (cpp), not on " + TARGET + ".";
 	}
+
+	/** The error for `feature` asked for in a native Android build, which lacks `missing`. **/
+	public static function androidError(feature:String, missing:String):IllegalOperationError {
+		return new IllegalOperationError(feature + " is not available on Android, which has " + missing + ".");
+	}
 }

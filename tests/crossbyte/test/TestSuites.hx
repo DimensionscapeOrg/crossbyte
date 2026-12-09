@@ -296,6 +296,9 @@ class TestSuites {
 		runner.addCase(new crossbyte.net.NetConnectionTest());
 		// Also in PortableSuite: a TCP NetConnection carries its messages on Node too.
 		runner.addCase(new crossbyte.net.NetConnectionTcpTest());
+		// The same over tcp:// and ws:// to a server on another machine, when
+		// CB_REMOTE_PEER names one (AndroidTestMain on a device); passes otherwise.
+		runner.addCase(new crossbyte.net.RemotePeerTest());
 		// Also in PortableSuite: one end, told once, over TCP and WebSocket.
 		runner.addCase(new crossbyte.net.NetConnectionLifecycleTest());
 		// Also in PortableSuite: what waits unsent, its water marks, and an

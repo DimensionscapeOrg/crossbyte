@@ -1,0 +1,14 @@
+# The suite for an Android device: an hxcpp executable for the emulator's
+# x86_64 ABI, run from /data/local/tmp with adb shell. docs/targets.md says
+# how. Needs ANDROID_NDK_ROOT (or Lime's or hxcpp's config naming it).
+# For a phone, HXCPP_ARM64 in place of HXCPP_X86_64.
+-cp src
+-lib emitter
+-cp tests
+-lib utest
+-D android
+-D HXCPP_X86_64
+-D exe_link
+-main AndroidTestMain
+--cpp export/android-tests
+--macro crossbyte.test.SuiteCoverage.check()

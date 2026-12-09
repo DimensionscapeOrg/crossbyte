@@ -99,9 +99,11 @@ class LocalConnection implements INetConnection implements CloseObservable imple
 	/**
 	 * Whether this target has local IPC: natively (cpp) on Windows, over a
 	 * named pipe, and on Linux and macOS, over a Unix domain socket. Elsewhere
-	 * `listen` and `connect` throw an `IllegalOperationError` naming the target.
+	 * `listen` and `connect` throw an `IllegalOperationError` naming the target,
+	 * Android included: its names live in a directory under /tmp, which an
+	 * Android app does not have.
 	 */
-	public static inline var isSupported:Bool = #if cpp true #else false #end;
+	public static inline var isSupported:Bool = #if (cpp && !android) true #else false #end;
 
 	/** Maximum payload size accepted by the framing layer, in bytes. */
 	public static inline var MAX_FRAME_SIZE:Int = 8 * 1024 * 1024;
@@ -1550,6 +1552,8 @@ class LocalConnection implements INetConnection implements CloseObservable imple
 	@:noCompletion private static inline function __requireSupported():Void {
 		#if !cpp
 		throw NativeOnly.error("LocalConnection");
+		#elseif android
+		throw crossbyte.crypto._internal.NativeOnly.androidError("LocalConnection", "no /tmp for an app, where its names live");
 		#end
 	}
 

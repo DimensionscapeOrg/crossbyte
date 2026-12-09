@@ -43,8 +43,8 @@ import sys.thread.Thread;
 class SharedChannel extends EventDispatcher {
 	/**
 	 * Whether this target has the transport underneath, `LocalConnection`:
-	 * natively (cpp) on Windows, Linux and macOS. Elsewhere `connect` and
-	 * `send` throw an `IllegalOperationError` naming the target.
+	 * natively (cpp) on Windows, Linux and macOS. Elsewhere, Android included,
+	 * `connect` and `send` throw an `IllegalOperationError` naming the target.
 	 */
 	public static inline var isSupported:Bool = LocalConnection.isSupported;
 
@@ -468,6 +468,8 @@ class SharedChannel extends EventDispatcher {
 	@:noCompletion private static inline function __requireSupported():Void {
 		#if !cpp
 		throw NativeOnly.error("SharedChannel");
+		#elseif android
+		throw crossbyte.crypto._internal.NativeOnly.androidError("SharedChannel", "no /tmp for an app, where LocalConnection's names live");
 		#end
 	}
 

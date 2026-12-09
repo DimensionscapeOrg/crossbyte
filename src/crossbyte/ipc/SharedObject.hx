@@ -66,10 +66,10 @@ private typedef SharedObjectHandle = Dynamic;
 class SharedObject {
 	/**
 	 * Whether this target has shared memory regions: natively (cpp) on Windows,
-	 * Linux and macOS. Elsewhere the constructor throws an
+	 * Linux and macOS. Elsewhere, Android included, the constructor throws an
 	 * `IllegalOperationError` naming the target.
 	 */
-	public static inline var isSupported:Bool = #if cpp true #else false #end;
+	public static inline var isSupported:Bool = #if (cpp && !android) true #else false #end;
 
 	/** Shared region name used to identify the underlying memory mapping. */
 	public var name(default, null):String;
@@ -430,6 +430,8 @@ class SharedObject {
 	@:noCompletion private static inline function __requireSupported():Void {
 		#if !cpp
 		throw NativeOnly.error("SharedObject");
+		#elseif android
+		throw crossbyte.crypto._internal.NativeOnly.androidError("SharedObject", "no POSIX shared memory (bionic has no shm_open) and gives an app no /tmp");
 		#end
 	}
 }

@@ -736,6 +736,18 @@ namespace
 	// never finds a listener's old.
 	constexpr long LOCK_FILE_REFRESH_SECONDS = 3600;
 
+	// Sets a file's times to now. futimes is BSD's, and Android's C library
+	// has it only from API level 26; futimens is POSIX's, and Android has had
+	// it since API level 19.
+	void touchFile(int fd)
+	{
+#if defined(__ANDROID__)
+		futimens(fd, nullptr);
+#else
+		futimes(fd, nullptr);
+#endif
+	}
+
 	bool isInvalid(NativeLocalConnectionHandle* handle)
 	{
 		return handle == nullptr;
@@ -973,7 +985,7 @@ namespace
 			struct stat current;
 			if (lstat(lockPath.c_str(), &current) == 0 && held.st_ino == current.st_ino && held.st_dev == current.st_dev)
 			{
-				futimes(fd, nullptr);
+				touchFile(fd);
 				return fd;
 			}
 			close(fd);
@@ -1458,7 +1470,7 @@ namespace
 		auto now = std::chrono::steady_clock::now();
 		if (now - handle->lockRefreshed >= std::chrono::seconds(LOCK_FILE_REFRESH_SECONDS))
 		{
-			futimes(handle->lockFd, nullptr);
+			touchFile(handle->lockFd);
 			handle->lockRefreshed = now;
 		}
 	}

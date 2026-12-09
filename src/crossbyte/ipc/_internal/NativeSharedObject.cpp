@@ -61,6 +61,24 @@ namespace
 #endif
 #endif
 
+#if defined(__ANDROID__)
+	// Android's C library has no POSIX shared memory objects, so a region
+	// cannot be opened by name there: SharedObject.isSupported is false and
+	// its constructor throws before reaching here. These let the rest of the
+	// file compile, and fail as a C library without them would.
+	int shm_open(const char*, int, mode_t)
+	{
+		errno = ENOSYS;
+		return -1;
+	}
+
+	int shm_unlink(const char*)
+	{
+		errno = ENOSYS;
+		return -1;
+	}
+#endif
+
 	struct SharedObjectHeader
 	{
 		uint32_t magic;
@@ -439,7 +457,13 @@ namespace
 	// Its owner may, whatever its mode.
 	void refreshLockFile(int lockFd)
 	{
+#if defined(__ANDROID__)
+		// futimes is in Android's C library from API level 26 only;
+		// futimens, POSIX's, from 19.
+		futimens(lockFd, nullptr);
+#else
 		futimes(lockFd, nullptr);
+#endif
 	}
 
 	// macOS: the lock file's descriptor with its lock held, checked once held
