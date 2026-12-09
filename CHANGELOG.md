@@ -4,6 +4,8 @@ All notable changes to CrossByte will be documented in this file.
 
 ## Unreleased
 
+## 1.1.0 - 2026-12-09
+
 ### Added
 
 #### Networking

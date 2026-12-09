@@ -9,10 +9,10 @@ class Aedifex {
 		.library("crossbyte")
 		.tags(["crossbyte", "networking", "http", "rpc", "server", "ipc", "tools"])
 		.description("Cross-platform Haxe runtime and networking framework for event-driven applications, services, IPC, RPC, and systems-oriented tools.")
-		.version("1.0.2")
+		.version("1.1.0")
 		.github("dimensionscapeorg/crossbyte")
 		.license("Apache")
-		.releaseNote("1.0.2: in a Lime project haxe.Timer is Lime's own again, a server behind trusted proxies counts its clients by their own addresses, and a build that adds CrossByte with -cp runs the StdOverrides macro on every target.")
+		.releaseNote("1.1.0: WebRTC behind NetConnection and NetHost (webrtc+ws:// and webrtc+wss://), natively and in a browser, signalled over the host's own WebSocket, with a reliable channel for send and an unreliable one for RPC's delivery modes.")
 		.contributor("Dimensionscape")
 		.classPath("src")
 		.source("src")
@@ -40,7 +40,7 @@ class Aedifex {
 			"\\._internal(\\.|$)",
 			"-D",
 			"version",
-			"1.0.2",
+			"1.1.0",
 			"-D",
 			"source-path",
 			"https://github.com/dimensionscapeorg/crossbyte/blob/main/src/",
