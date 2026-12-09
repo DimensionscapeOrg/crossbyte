@@ -1,0 +1,7 @@
+# The Node end of the QUIC interoperability check; see ci/quic-interop/run.js.
+-cp src
+-lib emitter
+-cp tests/quic-interop
+-lib hxnodejs
+-main QuicInteropPeer
+--js export/quic-interop/node/peer.js

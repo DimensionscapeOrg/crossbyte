@@ -1,0 +1,7 @@
+# The jvm end of the QUIC interoperability check; see ci/quic-interop/run.js.
+-cp src
+-lib emitter
+-cp tests/quic-interop
+--macro crossbyte._internal.macro.StdOverrides.use()
+-main QuicInteropPeer
+--jvm export/quic-interop/jvm/QuicInteropPeer.jar

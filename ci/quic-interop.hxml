@@ -1,0 +1,9 @@
+# Builds the native end of the QUIC interoperability check; see
+# ci/quic-interop/run.js, which runs it against quic-go.
+-cp src
+-lib emitter
+-cp tests/quic-interop
+-D windows
+-D HXCPP_M64
+-main QuicInteropPeer
+--cpp export/quic-interop/native
