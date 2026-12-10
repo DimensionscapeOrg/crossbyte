@@ -31,8 +31,8 @@ class HTTP3BackendTest extends utest.Test {
 	}
 
 	/** Starts a server that answers with `serve`; false where there is no HTTP/3, the test then done. **/
-	private function serving(serve:HTTPRequestHandler->Void, ?configure:HTTPServerConfig->Void):Bool {
-		__fixture = HTTP3Backend.isSupported ? TLSTestFixture.trusted() : null;
+	private function serving(serve:HTTPRequestHandler->Void, ?configure:HTTPServerConfig->Void, ?names:Array<String>):Bool {
+		__fixture = HTTP3Backend.isSupported ? TLSTestFixture.trusted(names) : null;
 		if (__fixture == null) {
 			Assert.pass("no HTTP/3 here");
 			return false;
@@ -153,6 +153,21 @@ class HTTP3BackendTest extends utest.Test {
 		var missing:Loaded = load(request("/missing"));
 		Assert.equals(404, missing.status);
 		Assert.notNull(missing.error);
+	}
+
+	public function testAnIpv6UrlLoads():Void {
+		try {
+			if (!serving((handler) -> handler.respond(200, "text/plain", handler.remoteAddress + " " + handler.getHeader("host")),
+				(config) -> config.address = "::1", ["::1", "localhost"])) {
+				return;
+			}
+		} catch (_:Dynamic) {
+			Assert.pass("no IPv6 here");
+			return;
+		}
+		var six:URLRequest = request("/");
+		six.url = 'https://[::1]:${__server.http3Port}/';
+		Assert.equals('::1 [::1]:${__server.http3Port}', load(six).text());
 	}
 
 	public function testAServerThatDoesNotAnswerIsGivenUpOn():Void {

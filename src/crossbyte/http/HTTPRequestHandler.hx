@@ -2462,7 +2462,17 @@ final class HTTPRequestHandler extends EventDispatcher {
 			fields.push(header);
 		}
 		if (__config.__altSvc != null && __httpVersion != "HTTP/3") {
-			fields.push(new URLRequestHeader("Alt-Svc", __config.__altSvc));
+			// Unless the application says it itself.
+			var said:Bool = false;
+			for (field in fields) {
+				if (field != null && field.name != null && HttpSyntax.equalsIgnoreCase(field.name, "Alt-Svc")) {
+					said = true;
+					break;
+				}
+			}
+			if (!said) {
+				fields.push(new URLRequestHeader("Alt-Svc", __config.__altSvc));
+			}
 		}
 
 		var length:Null<Int> = null;
