@@ -1113,20 +1113,21 @@ class FileStreamTest extends utest.Test {
 	private static function __fileOf(size:Int):File {
 		var file = File.createTempFile();
 		var output = new FileStream();
-		var block = new ByteArray();
 		var written:Int = 0;
 
 		output.open(file, FileMode.WRITE);
 
 		while (written < size) {
 			var n:Int = size - written < 65536 ? size - written : 65536;
-			block.clear();
+			// Set rather than appended: on eval a ByteArray's length is its
+			// storage's, so each byte appended copies all of those before it.
+			var block = haxe.io.Bytes.alloc(n);
 
 			for (i in 0...n) {
-				block.writeByte(__patternAt(written + i));
+				block.set(i, __patternAt(written + i));
 			}
 
-			output.writeBytes(block, 0, n);
+			output.writeBytes(ByteArray.fromBytes(block), 0, n);
 			written += n;
 		}
 
