@@ -261,17 +261,48 @@ class HTTPServer extends ServerSocket {
 	#if !crossbyte_no_http3
 	@:noCompletion private function __makeHttp3():Void {
 		__http3 = new H3Listener(__config, __responseHook, __sweepHook);
-		__http3.claim = () -> {
+		// What a TCP connection is asked as it is accepted.
+		__http3.claim = (address, port) -> {
+			var admitted:Bool = false;
+			try {
+				admitted = admit(address, port);
+			} catch (_:Dynamic) {}
+			if (!admitted) {
+				return null;
+			}
+			if (__overAddressLimit(address)) {
+				__refusedConnections++;
+				return null;
+			}
+			var hold = __takeHeldAddress();
 			if (!__claimConnection()) {
 				Logger.error('Connection refused: concurrency limit ${__maxConnections}');
-				return false;
+				if (hold != null) {
+					hold.release();
+				}
+				return null;
 			}
 			__armReceiveSweep();
-			return true;
+			return () -> {
+				__releaseConnection();
+				if (hold != null) {
+					hold.release();
+				}
+			};
 		};
-		__http3.release = __releaseConnection;
 	}
 	#end
+
+	override public function stopAccepting():Void {
+		var owner:Null<CrossByte> = __cbInstance;
+		if (crossbyte.net._internal.RuntimeHandOff.offThread(owner) && owner.post(stopAccepting)) {
+			return;
+		}
+		super.stopAccepting();
+		if (__http3 != null) {
+			__http3.stop();
+		}
+	}
 
 	#if nodejs
 	@:noCompletion override private function __nodeListens():Void {
@@ -568,8 +599,9 @@ class HTTPServer extends ServerSocket {
 	}
 
 	override function close() {
+		var elsewhere:Bool = crossbyte.net._internal.RuntimeHandOff.offThread(__cbInstance);
 		super.close();
-		if (__http3 != null) {
+		if (__http3 != null && !elsewhere) {
 			// Its connections run on, as the others do.
 			__http3.stop();
 		}

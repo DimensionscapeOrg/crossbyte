@@ -128,6 +128,8 @@ final class H3ConnectionHandler {
 		}
 		var stream:H3ServerStream = new H3ServerStream(this, quic);
 		__open.push(stream);
+		// However quiet a long poll is, its connection is not idle.
+		__quic.keepAlive = true;
 		__served++;
 		var limit:Int = config.keepAlive ? config.keepAliveMaxRequests : 1;
 		if (limit > 0 && __served >= limit) {
@@ -441,6 +443,7 @@ final class H3ConnectionHandler {
 		}
 		connection.release(stream);
 		__idleSince = haxe.Timer.stamp();
+		__quic.keepAlive = __open.length > 0;
 		if (__parked != null) {
 			__serveParked();
 		}

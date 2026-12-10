@@ -91,6 +91,11 @@ final class H3ClientPool {
 
 	/** Ends every connection. **/
 	public function close():Void {
+		for (list in [for (l in __sessions) l.copy()]) {
+			for (pooled in list) {
+				pooled.session.close();
+			}
+		}
 		for (endpoint in [__endpoint, __endpoint6]) {
 			if (endpoint != null) {
 				endpoint.close();

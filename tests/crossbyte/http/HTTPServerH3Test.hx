@@ -475,6 +475,77 @@ class HTTPServerH3Test extends utest.Test {
 		});
 	}
 
+	public function testAnAddressIsHeldToItsLimitAndAskedOf(async:Async):Void {
+		var asked:Array<String> = [];
+		var rig:Null<H3Rig> = H3Rig.make(async, (handler) -> handler.respond(200, "text/plain", "ok"));
+		if (rig == null) {
+			return;
+		}
+		rig.server.maxConnectionsPerAddress = 2;
+		rig.server.admit = (address, port) -> {
+			asked.push(address);
+			return asked.length != 2;
+		};
+		rig.run(() -> rig.wait(() -> rig.server.connectionCount == 1, 5, () -> {
+			// The second is turned away by `admit`, and the fourth by the limit.
+			var second:H3ClientSession = rig.connect();
+			rig.wait(() -> second.quic.state >= QuicConnection.DRAINING, 5, () -> {
+				var third:H3ClientSession = rig.connect();
+				rig.wait(() -> rig.server.connectionCount == 2, 5, () -> {
+					var fourth:H3ClientSession = rig.connect();
+					rig.wait(() -> fourth.quic.state >= QuicConnection.DRAINING, 5, () -> {
+						Assert.equals("127.0.0.1,127.0.0.1,127.0.0.1,127.0.0.1", asked.join(","));
+						Assert.equals(1.0, rig.server.refusedConnections);
+						// One that ends gives its place to another.
+						third.close();
+						rig.wait(() -> rig.server.connectionCount == 1, 5, () -> {
+							var fifth:H3ClientSession = rig.connect();
+							rig.wait(() -> rig.server.connectionCount == 2 && fifth.connection != null, 5, () -> rig.close());
+						});
+					});
+				});
+			});
+		}));
+	}
+
+	public function testAServerThatStopsAcceptingServesWhatItHas(async:Async):Void {
+		var rig:Null<H3Rig> = H3Rig.make(async, (handler) -> handler.respond(200, "text/plain", "ok"));
+		if (rig == null) {
+			return;
+		}
+		rig.run(() -> rig.send("GET", "/", null, null, (_) -> {
+			rig.server.stopAccepting();
+			var late:H3ClientSession = rig.connect("127.0.0.1", null, rig.session.quic.peerPort);
+			rig.send("GET", "/", null, null, (r) -> {
+				Assert.equals(200, r.stream.status);
+				Assert.isNull(@:privateAccess rig.server.__config.__altSvc);
+				rig.idle(0.5, () -> {
+					Assert.isNull(late.connection, "a connection was taken after the server stopped");
+					// Its port goes with the last of its connections.
+					rig.session.close();
+					rig.wait(() -> rig.server.connectionCount == 0 && rig.server.http3Port == 0, 5, () -> rig.close());
+				});
+			});
+		}));
+	}
+
+	public function testALongPollKeepsItsConnectionUp(async:Async):Void {
+		var waiting:HTTPRequestHandler = null;
+		var rig:Null<H3Rig> = H3Rig.make(async, (handler) -> waiting = handler);
+		if (rig == null) {
+			return;
+		}
+		rig.run(() -> {
+			rig.send("GET", "/", null, null, (_) -> {
+				rig.wait(() -> !@:privateAccess rig.server.__http3.__connections[0].__quic.keepAlive, 5, () -> rig.close());
+			});
+			rig.wait(() -> waiting != null, 5, () -> {
+				Assert.isTrue(@:privateAccess rig.server.__http3.__connections[0].__quic.keepAlive);
+				waiting.respond(200, "text/plain", "ok");
+			});
+		});
+	}
+
 	public function testRequestsGivenUpInARushEndTheConnection(async:Async):Void {
 		var served:Int = 0;
 		var rig:Null<H3Rig> = H3Rig.make(async, (handler) -> served++, (config) -> config.http2MaxResetStreams = 20);
@@ -699,12 +770,12 @@ private class H3Rig {
 		return new H3Rig(async, new HTTPServer(config), fixture);
 	}
 
-	public function connect(name:String = "127.0.0.1", ?root:crossbyte.net.Certificate):H3ClientSession {
+	public function connect(name:String = "127.0.0.1", ?root:crossbyte.net.Certificate, port:Int = 0):H3ClientSession {
 		var tls:QuicTlsClientConfig = new QuicTlsClientConfig();
 		tls.serverName = name;
 		tls.alpn = ["h3"];
 		tls.trustedRoots = [(root == null ? __fixture.certificate : root).der];
-		return new H3ClientSession(client.connect("127.0.0.1", server.http3Port, tls));
+		return new H3ClientSession(client.connect("127.0.0.1", port > 0 ? port : server.http3Port, tls));
 	}
 
 	public function send(method:String, path:String, fields:Null<Array<HpackHeader>>, body:Null<Bytes>, done:H3ClientRequest->Void):H3ClientRequest {

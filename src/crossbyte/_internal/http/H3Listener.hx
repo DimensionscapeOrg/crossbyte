@@ -26,11 +26,12 @@ import haxe.io.Bytes;
 	`-D crossbyte_no_http3` leaves it all out.
 **/
 final class H3Listener {
-	/** Counts a connection, unless the server has as many as it takes: whether it was counted. **/
-	public var claim:Null<Void->Bool> = null;
-
-	/** Gives back a connection's place. **/
-	public var release:Null<Void->Void> = null;
+	/**
+		Asked of a connection from `address` and `port`, its handshake done:
+		takes it on, answering how to give its place back once it has
+		ended; or null, for one the server will not have.
+	**/
+	public var claim:Null<(address:String, port:Int) -> Null<Void->Void>> = null;
 
 	public var php:Null<PHPBridge> = null;
 
@@ -133,7 +134,8 @@ final class H3Listener {
 	// ----------------------------------------------------------- connections
 
 	private function __onConnection(quic:QuicConnection):Void {
-		if (__stopped || !claim()) {
+		var release:Null<Void->Void> = __stopped ? null : claim(quic.peerAddress, quic.peerPort);
+		if (release == null) {
 			quic.close(H3ErrorCode.EXCESSIVE_LOAD, "");
 			return;
 		}
