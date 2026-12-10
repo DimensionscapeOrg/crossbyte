@@ -350,6 +350,9 @@ class TestSuites {
 		runner.addCase(new crossbyte._internal.quic.tls.QuicTlsHandshakeTest());
 		runner.addCase(new crossbyte._internal.quic.QuicConnectionTest());
 		runner.addCase(new crossbyte._internal.quic.QuicEndpointTest());
+		// HTTP/3 on it.
+		runner.addCase(new crossbyte._internal.http.h3.qpack.QpackTest());
+		runner.addCase(new crossbyte._internal.http.h3.H3ConnectionTest());
 		runner.addCase(new crossbyte.net.rtc.SctpAssociationTest());
 		runner.addCase(new crossbyte.net.rtc.SctpDataTransferTest());
 		// Beside it for the reason the WebSocket wire fuzzer sits beside the

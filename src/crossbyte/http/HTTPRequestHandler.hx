@@ -165,6 +165,10 @@ final class HTTPRequestHandler extends EventDispatcher {
 	@:noCompletion private var __method:String;
 	@:noCompletion private var __filePath:String;
 	@:noCompletion private var __httpVersion:String;
+
+	// What __httpVersion is for a request given already decoded: HTTP/2's
+	// connection gives those, and HTTP/3's, which says so here.
+	@:noCompletion private var __decodedVersion:String = "HTTP/2";
 	@:noCompletion private var __php:PHPBridge;
 	@:noCompletion private var __queryString:String = "";
 	@:noCompletion private var __requestPath:String = "/";
@@ -1285,9 +1289,9 @@ final class HTTPRequestHandler extends EventDispatcher {
 		__method = __uppercaseMethod(method);
 		__queryString = queryString;
 		__headers = headers;
-		// HTTP/2 carries no version token; the value only reaches logging and
+		// Neither carries a version token; the value only reaches logging and
 		// the HTTP/1.1 keep-alive rules, neither of which applies here.
-		__httpVersion = "HTTP/2";
+		__httpVersion = __decodedVersion;
 		if (startedAt > 0) {
 			__requestStartedAt = startedAt;
 		}
@@ -2457,6 +2461,9 @@ final class HTTPRequestHandler extends EventDispatcher {
 		for (header in __config.customHeaders) {
 			fields.push(header);
 		}
+		if (__config.__altSvc != null && __httpVersion != "HTTP/3") {
+			fields.push(new URLRequestHeader("Alt-Svc", __config.__altSvc));
+		}
 
 		var length:Null<Int> = null;
 		if (!__statusOmitsBody(statusCode) && !open && !lengthUnknown) {
@@ -3255,8 +3262,8 @@ final class HTTPRequestHandler extends EventDispatcher {
 	}
 
 	/**
-	 * The version of HTTP the request came in: `"HTTP/1.0"`, `"HTTP/1.1"` or
-	 * `"HTTP/2"`. `null` before a request has arrived.
+	 * The version of HTTP the request came in: `"HTTP/1.0"`, `"HTTP/1.1"`,
+	 * `"HTTP/2"` or `"HTTP/3"`. `null` before a request has arrived.
 	 */
 	public var httpVersion(get, never):Null<String>;
 

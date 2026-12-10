@@ -1734,6 +1734,7 @@ class ServerSocket extends EventDispatcher implements crossbyte._internal.socket
 				if (assigned != null && assigned.port != null) {
 					localPort = assigned.port;
 				}
+				__nodeListens();
 			});
 
 			listening = true;
@@ -1757,6 +1758,11 @@ class ServerSocket extends EventDispatcher implements crossbyte._internal.socket
 			#end
 		}
 	}
+
+	#if nodejs
+	/** The port is bound, and `localPort` is what it is. For a subclass. **/
+	@:noCompletion private function __nodeListens():Void {}
+	#end
 
 	@:noCompletion private function get_runtimes():Null<Array<CrossByte>> {
 		#if (target.threaded && !js)

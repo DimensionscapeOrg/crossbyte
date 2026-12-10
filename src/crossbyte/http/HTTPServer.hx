@@ -12,8 +12,15 @@ import crossbyte.net.Socket as CBSocket;
 import crossbyte.http.HTTPRequestHandler;
 import crossbyte._internal.http.H2ConnectionHandler;
 import crossbyte._internal.http.H2PrefaceSniffer;
+import crossbyte._internal.http.H3ConnectionHandler;
 import crossbyte._internal.http.HTTP1ResponseWriter;
 import crossbyte._internal.http.HTTPResponseWriter;
+import crossbyte._internal.http.h3.H3ErrorCode;
+import crossbyte._internal.quic.QuicConnection;
+import crossbyte._internal.quic.QuicConnectionConfig;
+import crossbyte._internal.quic.QuicEndpoint;
+import crossbyte._internal.quic.tls.QuicTlsServerConfig;
+import crossbyte._internal.quic.tls.TlsSigner;
 import crossbyte.io.ByteArray;
 import crossbyte.http.HTTPServerConfig;
 import crossbyte.utils.Logger;
@@ -208,6 +215,16 @@ class HTTPServer extends ServerSocket {
 			bind(__config.port, __config.address);
 			listen(__config.backlog);
 			// The port bound, which for a configured 0 is the one the system chose.
+			#if !nodejs
+			if (config.http3Enabled) {
+				try {
+					__listenHttp3();
+				} catch (error:Dynamic) {
+					close();
+					throw error;
+				}
+			}
+			#end
 			Logger.info('HTTP Server started on ${__config.address}:${localPort}');
 		} catch (e:Dynamic) {
 			Logger.error('HTTP Server failed to start on ${__config.address}:${__config.port}: ' + e);
@@ -219,6 +236,144 @@ class HTTPServer extends ServerSocket {
 	// HTTP/1.1 or HTTP/2, and those whose first bytes have not yet said
 	// which: the count `maxConnections` is held to. On a server spread over
 	// runtimes, every runtime's together.
+	// HTTP/3, when it is enabled: what listens for it, its TLS, and the
+	// connections it serves.
+	@:noCompletion private var __http3:Null<QuicEndpoint> = null;
+	@:noCompletion private var __http3Tls:Null<QuicTlsServerConfig> = null;
+	@:noCompletion private var __activeHttp3:Array<H3ConnectionHandler> = [];
+
+	/**
+		The UDP port this server answers HTTP/3 on, or 0 when it does not
+		(`HTTPServerConfig.http3Enabled`): `localPort`'s number, unless the
+		configuration left the port to the system, which had given that one's
+		UDP twin to something else. On Node, 0 until it is bound, a moment
+		after the server is made.
+	**/
+	public var http3Port(get, never):Int;
+
+	@:noCompletion private inline function get_http3Port():Int {
+		return __http3 == null ? 0 : __http3.localPort;
+	}
+
+	/** Serves HTTP/3 on the UDP port beside this server's TCP one. **/
+	@:noCompletion private function __listenHttp3():Void {
+		__http3Tls.alpn = ["h3"];
+		var endpoint:QuicEndpoint = new QuicEndpoint(new QuicConnectionConfig());
+		endpoint.onConnection = __onHttp3Connection;
+		__http3 = endpoint;
+		#if nodejs
+		var moved:Bool = false;
+		endpoint.onBindFailed = (reason) -> {
+			if (__config.port == 0 && !moved) {
+				moved = true;
+				endpoint.rebind(__config.address);
+				return;
+			}
+			Logger.error('HTTP Server cannot serve HTTP/3 on ${__config.address}:$localPort: $reason');
+			__closeHttp3();
+		};
+		#end
+		try {
+			endpoint.listen(localPort, __config.address, __http3Tls);
+		} catch (error:Dynamic) {
+			if (__config.port != 0) {
+				throw error;
+			}
+			// The system chose the TCP port, and its UDP twin is in use.
+			endpoint.listen(0, __config.address, __http3Tls);
+		}
+		__announceHttp3();
+	}
+
+	/** Has the server's other responses say where HTTP/3 is, once that is known. **/
+	@:noCompletion private function __announceHttp3():Void {
+		if (__http3 == null || draining) {
+			return;
+		}
+		#if nodejs
+		if (__http3.localPort == 0) {
+			haxe.Timer.delay(__announceHttp3, 5);
+			return;
+		}
+		#end
+		__config.__altSvc = 'h3=":${__http3.localPort}"; ma=86400';
+	}
+
+	#if nodejs
+	@:noCompletion override private function __nodeListens():Void {
+		if (__config.http3Enabled && !__closed) {
+			__listenHttp3();
+		}
+	}
+	#end
+
+	@:noCompletion private function __onHttp3Connection(quic:QuicConnection):Void {
+		if (draining || !__claimConnection()) {
+			if (!draining) {
+				Logger.error('Connection refused: concurrency limit ${__maxConnections}');
+			}
+			quic.close(H3ErrorCode.EXCESSIVE_LOAD, "");
+			return;
+		}
+		var handler:H3ConnectionHandler = new H3ConnectionHandler(quic, __config, php, __responseHook, __sweepHook);
+		__activeHttp3.push(handler);
+		handler.onClosed = () -> {
+			if (__activeHttp3.remove(handler)) {
+				__releaseConnection();
+			}
+			if (__closed && __activeHttp3.length == 0) {
+				__closeHttp3();
+			}
+		};
+		__armReceiveSweep();
+	}
+
+	/** Ends HTTP/3: every connection of it still up, and its port. **/
+	@:noCompletion private function __closeHttp3():Void {
+		var endpoint:Null<QuicEndpoint> = __http3;
+		if (endpoint != null) {
+			__http3 = null;
+			endpoint.close();
+		}
+	}
+
+	/** One identity for HTTP/3's TLS: a certificate with the chain it comes with, and its key. **/
+	@:noCompletion private static function __http3Chain(certificate:crossbyte.net.Certificate):Array<haxe.io.Bytes> {
+		var chain:Array<haxe.io.Bytes> = crossbyte._internal.net.CertificateDer.allOf(@:privateAccess certificate.__source);
+		if (chain.length == 0) {
+			throw new crossbyte.errors.ArgumentError("HTTP/3 needs a certificate read from a file or PEM text.");
+		}
+		return chain;
+	}
+
+	override public function setCertificate(cert:crossbyte.net.Certificate, key:crossbyte.net.Key):Void {
+		super.setCertificate(cert, key);
+		if (__config.http3Enabled) {
+			var chain:Array<haxe.io.Bytes> = __http3Chain(cert);
+			var signer:TlsSigner = new TlsSigner(key);
+			if (__http3Tls == null) {
+				__http3Tls = new QuicTlsServerConfig(chain, signer);
+			} else {
+				__http3Tls.certificateChain = chain;
+				__http3Tls.signer = signer;
+			}
+		}
+	}
+
+	override public function addSniCertificate(serverNameMatch:String->Bool, cert:crossbyte.net.Certificate, key:crossbyte.net.Key):Void {
+		super.addSniCertificate(serverNameMatch, cert, key);
+		if (__http3Tls != null) {
+			__http3Tls.alternatives.push({match: serverNameMatch, certificateChain: __http3Chain(cert), signer: new TlsSigner(key)});
+		}
+	}
+
+	override public function clearSniCertificates():Void {
+		super.clearSniCertificates();
+		if (__http3Tls != null) {
+			__http3Tls.alternatives = [];
+		}
+	}
+
 	@:noCompletion override private function get_connectionCount():Int {
 		#if (target.threaded && !js)
 		if (__spread != null) {
@@ -313,12 +468,20 @@ class HTTPServer extends ServerSocket {
 
 		stopAccepting();
 
+		if (__http3 != null) {
+			__http3.accepting = false;
+			__config.__altSvc = null;
+			for (handler in __activeHttp3.copy()) {
+				handler.beginDrain();
+			}
+		}
+
 		#if (target.threaded && !js)
 		if (__spread != null) {
 			// Each runtime drains its own; this finishes once they all have.
 			Logger.info('HTTP Server draining: ${connectionCount} connection(s) across ${__spread.runtimes.length} runtimes');
 			__drainReplicas(timeoutSeconds, (replica, drained) -> (cast replica : HTTPServer).drain(timeoutSeconds, drained),
-				() -> __finishDrain(onComplete));
+				() -> __awaitDrain(timeoutSeconds, onComplete));
 			return;
 		}
 		#end
@@ -370,6 +533,11 @@ class HTTPServer extends ServerSocket {
 			Logger.info('HTTP Server draining: ${__connections} active connection(s)');
 		}
 
+		__awaitDrain(timeoutSeconds, onComplete);
+	}
+
+	/** Finishes a drain once this runtime's connections have ended, or `timeoutSeconds` have gone by. **/
+	@:noCompletion private function __awaitDrain(timeoutSeconds:Float, onComplete:Void->Void):Void {
 		if (__connections <= 0 || timeoutSeconds <= 0) {
 			__finishDrain(onComplete);
 			return;
@@ -434,6 +602,11 @@ class HTTPServer extends ServerSocket {
 		// Any whose close did not come back through cleanupSocket: what they
 		// held would otherwise stay counted for whatever else shares the
 		// configuration.
+		for (handler in __activeHttp3.copy()) {
+			handler.close();
+		}
+		__closeHttp3();
+
 		for (handler in __active) {
 			handler.__releaseBodyMemory();
 		}
@@ -473,6 +646,15 @@ class HTTPServer extends ServerSocket {
 
 	override function close() {
 		super.close();
+		if (__http3 != null) {
+			// Its connections run on, as the others do; its port goes with
+			// the last of them.
+			__http3.accepting = false;
+			__config.__altSvc = null;
+			if (__activeHttp3.length == 0) {
+				__closeHttp3();
+			}
+		}
 		if (php != null) {
 			try {
 				php.stop();
@@ -567,8 +749,10 @@ class HTTPServer extends ServerSocket {
 	**/
 	@:noCompletion private function __claimConnection():Bool {
 		#if (target.threaded && !js)
-		if (__shared != null) {
-			if (!__shared.claimConnection(__maxConnections)) {
+		// A replica's, or with HTTP/3 the front's own, which serves that.
+		var pool:Null<crossbyte.net._internal.ServerSpread> = __shared != null ? __shared : __spread;
+		if (pool != null) {
+			if (!pool.claimConnection(__maxConnections)) {
 				__refusedConnections++;
 				return false;
 			}
@@ -591,8 +775,9 @@ class HTTPServer extends ServerSocket {
 		}
 		__connections--;
 		#if (target.threaded && !js)
-		if (__shared != null) {
-			__shared.releaseConnections(1);
+		var pool:Null<crossbyte.net._internal.ServerSpread> = __shared != null ? __shared : __spread;
+		if (pool != null) {
+			pool.releaseConnections(1);
 		}
 		#end
 	}
@@ -843,6 +1028,9 @@ class HTTPServer extends ServerSocket {
 		for (handler in http2) {
 			handler.checkDeadline(now);
 		}
+		for (handler in __activeHttp3.copy()) {
+			handler.checkDeadline(now);
+		}
 	}
 	private function cleanupSocket(sock:CBSocket):Void {
 		if (__sniffing.exists(sock)) {
@@ -947,6 +1135,12 @@ class HTTPServer extends ServerSocket {
 				peak = pending;
 			}
 		}
+		for (handler in __activeHttp3) {
+			var pending:Int = handler.heldBytes;
+			if (pending > peak) {
+				peak = pending;
+			}
+		}
 		#if (target.threaded && !js)
 		// Spread: what each runtime's sweep last measured of its own.
 		if (__spread != null) {
@@ -973,6 +1167,9 @@ class HTTPServer extends ServerSocket {
 			total += socket.outputBufferLength;
 		}
 		for (handler in __activeHttp2) {
+			total += handler.heldBytes;
+		}
+		for (handler in __activeHttp3) {
 			total += handler.heldBytes;
 		}
 		#if (target.threaded && !js)

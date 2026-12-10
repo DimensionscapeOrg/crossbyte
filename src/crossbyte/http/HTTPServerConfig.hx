@@ -713,6 +713,29 @@ class HTTPServerConfig {
 	public var http2Enabled:Bool;
 
 	/**
+		Serve HTTP/3 too, on the same port number over UDP.
+
+		Needs TLS (`tlsCertificatePath`, `tlsKeyPath`), whose certificate it
+		presents, and the port open for UDP as well as TCP. Clients are told
+		of it by an `Alt-Svc` header on the server's HTTP/1.1 and HTTP/2
+		responses, and browsers then move to it; one that cannot reach it
+		stays where it is. Every request goes through the same middleware
+		and routes, with `HTTPRequestHandler.httpVersion` `"HTTP/3"`.
+
+		What the other settings say of HTTP/2 holds for HTTP/3:
+		`http2MaxRequestBodyBuffer`, `http2MaxResetStreams`,
+		`http2ResetWindowSeconds`, `keepAliveTimeout` and the rest, for one
+		HTTP/3 connection or one of its requests. On a server spread over
+		`runtimes`, HTTP/3 connections are all served on the server's own.
+
+		Available natively, on the jvm and on Node.
+	**/
+	public var http3Enabled:Bool = false;
+
+	/** What the server's `Alt-Svc` header says, while it serves HTTP/3. **/
+	@:noCompletion public var __altSvc:Null<String> = null;
+
+	/**
 		Streams a peer may abandon before their response, within
 		`http2ResetWindowSeconds`, before the connection is closed. Negative
 		disables the check.
@@ -966,7 +989,8 @@ class HTTPServerConfig {
 		  `corsAllowedOrigins` of `"*"`;
 		- that an `errorDocument` is a file that is there;
 		- that `tlsCertificatePath` and `tlsKeyPath` are set together or not
-		  at all.
+		  at all;
+		- that `http3Enabled` has TLS, and a target with HTTP/3.
 
 		`$uri` and `$uri/` are
 		tested by the resolver before it reads this list at all (before the
@@ -1032,6 +1056,15 @@ class HTTPServerConfig {
 			throw new ArgumentError(certificate
 				? "tlsCertificatePath is set and tlsKeyPath is not: HTTPS needs both, and this server would have listened in plain HTTP. Set tlsKeyPath, or clear tlsCertificatePath for plain HTTP."
 				: "tlsKeyPath is set and tlsCertificatePath is not: HTTPS needs both, and this server would have listened in plain HTTP. Set tlsCertificatePath, or clear tlsKeyPath for plain HTTP.");
+		}
+
+		if (http3Enabled) {
+			if (!tlsEnabled) {
+				throw new ArgumentError("http3Enabled needs TLS: HTTP/3 is always encrypted. Set tlsCertificatePath and tlsKeyPath.");
+			}
+			if (!crossbyte._internal.quic.QuicCrypto.isSupported) {
+				throw new ArgumentError("http3Enabled needs a target with HTTP/3: native, the jvm or Node.");
+			}
 		}
 	}
 }
