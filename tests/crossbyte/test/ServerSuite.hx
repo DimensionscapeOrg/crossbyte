@@ -46,7 +46,9 @@ class ServerSuite {
 		runner.addCase(new crossbyte.http.HTTPServerMetricsTest());
 		runner.addCase(new crossbyte.http.RouterServerTest());
 		runner.addCase(new crossbyte.http.HTTPServerH2Test());
+		#if !neko
 		runner.addCase(new crossbyte.http.HTTPServerH3Test());
+		#end
 		runner.addCase(new crossbyte.http.HTTPStaticPathTest());
 		runner.addCase(new crossbyte.http.HTTPRequestFramingTest());
 		runner.addCase(new crossbyte.http.HTTPRequestIdleTimeoutTest());

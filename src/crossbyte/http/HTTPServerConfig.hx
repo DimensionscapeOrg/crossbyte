@@ -1065,10 +1065,8 @@ class HTTPServerConfig {
 			}
 			#if crossbyte_no_http3
 			throw new ArgumentError("http3Enabled needs HTTP/3, which this build leaves out: it was compiled with -D crossbyte_no_http3.");
-			#else
-			if (!crossbyte._internal.quic.QuicCrypto.isSupported) {
-				throw new ArgumentError("http3Enabled needs a target with HTTP/3: native, the jvm or Node.");
-			}
+			#elseif !(cpp || java || jvm || nodejs)
+			throw new ArgumentError("http3Enabled needs a target with HTTP/3: native, the jvm or Node.");
 			#end
 		}
 	}

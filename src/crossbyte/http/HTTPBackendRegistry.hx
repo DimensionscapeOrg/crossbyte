@@ -136,8 +136,8 @@ class HTTPBackendRegistry {
 			return new HTTP2Backend();
 		}
 		#end
-		#if (!js && !crossbyte_no_http3)
-		if (version == HTTPVersion.HTTP_3 && HTTP3Backend.isSupported) {
+		#if ((cpp || java || jvm) && !crossbyte_no_http3)
+		if (version == HTTPVersion.HTTP_3) {
 			return new HTTP3Backend();
 		}
 		#end

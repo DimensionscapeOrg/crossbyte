@@ -119,7 +119,9 @@ class TestSuites {
 		// so it sits with the client rather than in PortableSuite. On eval
 		// too, since a reset there is an error a catch can see.
 		runner.addCase(new crossbyte.http.HTTP2BackendTest());
+		#if !neko
 		runner.addCase(new crossbyte.http.HTTP3BackendTest());
+		#end
 		#end
 
 		#if cpp
@@ -345,15 +347,19 @@ class TestSuites {
 		// is supported (natively, Node, the jvm). Also in PortableSuite.
 		runner.addCase(new crossbyte._internal.quic.QuicWireTest());
 		runner.addCase(new crossbyte._internal.quic.QuicBufferTest());
+		// HTTP/3's header compression, which needs no cryptography either.
+		runner.addCase(new crossbyte._internal.http.h3.qpack.QpackTest());
+		#if !neko
+		// Not on neko, where none of it can run: a neko program holds 65,535
+		// globals at most, and the suite is within a few thousand of that.
 		runner.addCase(new crossbyte._internal.quic.QuicPacketProtectionTest());
 		runner.addCase(new crossbyte._internal.quic.tls.QuicTlsCodecTest());
 		runner.addCase(new crossbyte._internal.quic.tls.QuicTlsKeyScheduleTest());
 		runner.addCase(new crossbyte._internal.quic.tls.QuicTlsHandshakeTest());
 		runner.addCase(new crossbyte._internal.quic.QuicConnectionTest());
 		runner.addCase(new crossbyte._internal.quic.QuicEndpointTest());
-		// HTTP/3 on it.
-		runner.addCase(new crossbyte._internal.http.h3.qpack.QpackTest());
 		runner.addCase(new crossbyte._internal.http.h3.H3ConnectionTest());
+		#end
 		runner.addCase(new crossbyte.net.rtc.SctpAssociationTest());
 		runner.addCase(new crossbyte.net.rtc.SctpDataTransferTest());
 		// Beside it for the reason the WebSocket wire fuzzer sits beside the

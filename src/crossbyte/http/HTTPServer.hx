@@ -12,7 +12,7 @@ import crossbyte.net.Socket as CBSocket;
 import crossbyte.http.HTTPRequestHandler;
 import crossbyte._internal.http.H2ConnectionHandler;
 import crossbyte._internal.http.H2PrefaceSniffer;
-#if !crossbyte_no_http3
+#if ((cpp || java || jvm || nodejs) && !crossbyte_no_http3)
 import crossbyte._internal.http.H3Listener;
 #end
 import crossbyte._internal.http.HTTP1ResponseWriter;
@@ -133,7 +133,7 @@ class HTTPServer extends ServerSocket {
 		// metrics of its own.
 		var replica:Bool = __front != null;
 
-		#if !crossbyte_no_http3
+		#if ((cpp || java || jvm || nodejs) && !crossbyte_no_http3)
 		if (config.http3Enabled && !replica) {
 			// Before the certificates, which it presents too.
 			__makeHttp3();
@@ -258,7 +258,7 @@ class HTTPServer extends ServerSocket {
 		return __http3 == null ? 0 : __http3.port;
 	}
 
-	#if !crossbyte_no_http3
+	#if ((cpp || java || jvm || nodejs) && !crossbyte_no_http3)
 	@:noCompletion private function __makeHttp3():Void {
 		__http3 = new H3Listener(__config, __responseHook, __sweepHook);
 		// What a TCP connection is asked as it is accepted.
@@ -1163,6 +1163,6 @@ class HTTPServer extends ServerSocket {
 	}
 }
 
-/** The HTTP/3 half of a server; nothing at all in a build without it. **/
-private typedef Http3 = #if crossbyte_no_http3 Dynamic #else H3Listener #end;
+/** The HTTP/3 half of a server; nothing at all in a build without it, or for a target that cannot have it. **/
+private typedef Http3 = #if ((cpp || java || jvm || nodejs) && !crossbyte_no_http3) H3Listener #else Dynamic #end;
 #end

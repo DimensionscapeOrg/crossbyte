@@ -4,16 +4,15 @@ package crossbyte.http;
 // client, and Node's loads are made by JsHttpClient.
 #if !js
 import crossbyte._internal.http.FramedBackend;
+#if (cpp || java || jvm)
 import crossbyte._internal.http.Http;
 import crossbyte._internal.http.h3.H3ClientLoad;
 import crossbyte._internal.http.h3.H3ClientRequest;
+import crossbyte._internal.http.h3.H3ClientRuntime;
 import crossbyte._internal.http.h3.H3ClientStream;
 import crossbyte._internal.net.IPv6;
 import crossbyte._internal.net.Resolver;
-import crossbyte._internal.quic.QuicCrypto;
 import haxe.io.Bytes;
-#if target.threaded
-import crossbyte._internal.http.h3.H3ClientRuntime;
 import sys.thread.Lock;
 #end
 
@@ -49,7 +48,7 @@ class HTTP3Backend extends FramedBackend {
 	public static var isSupported(get, never):Bool;
 
 	private static inline function get_isSupported():Bool {
-		return #if target.threaded QuicCrypto.isSupported #else false #end;
+		return #if (cpp || java || jvm) true #else false #end;
 	}
 
 	public function new() {
@@ -61,11 +60,9 @@ class HTTP3Backend extends FramedBackend {
 	}
 
 	private function __exchange(context:HTTPRequestContext, request:FramedRequest):Null<FramedResponse> {
-		#if target.threaded
+		#if (cpp || java || jvm)
 		var refusal:Null<String> = null;
-		if (!isSupported) {
-			refusal = "HTTP/3 is not available on this target";
-		} else if (!request.secure) {
+		if (!request.secure) {
 			refusal = "HTTP/3 needs an https URL: it is always encrypted";
 		} else if (request.tls != null && request.tls.certificate != null) {
 			refusal = "A client certificate cannot be presented over HTTP/3";
