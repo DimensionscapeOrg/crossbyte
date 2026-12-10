@@ -14,6 +14,9 @@ final class QuicTlsServerConfig {
 	/** The end entity's private key. **/
 	public var signer:TlsSigner;
 
+	/** Other certificates, for the server names each accepts: the first that accepts the client's is presented instead. **/
+	public var alternatives:Array<{match:String->Bool, certificateChain:Array<Bytes>, signer:TlsSigner}> = [];
+
 	/** The application protocols served, in the server's order of preference. **/
 	public var alpn:Array<String> = [];
 
@@ -45,8 +48,23 @@ final class QuicTlsServerConfig {
 		copy.alpn = alpn;
 		copy.cipherSuites = cipherSuites;
 		copy.acceptedGroups = acceptedGroups;
+		copy.alternatives = alternatives;
 		copy.transportParameters = parameters;
 		return copy;
+	}
+
+	/** Presents what a client asking for `serverName` is to be shown: for one connection's own copy. **/
+	public function presentFor(serverName:Null<String>):Void {
+		if (serverName == null) {
+			return;
+		}
+		for (alternative in alternatives) {
+			if (alternative.match(serverName)) {
+				certificateChain = alternative.certificateChain;
+				signer = alternative.signer;
+				return;
+			}
+		}
 	}
 
 	/** The server's most preferred protocol the client also offered, or null when they share none. **/

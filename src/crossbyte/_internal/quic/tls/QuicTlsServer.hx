@@ -104,6 +104,7 @@ final class QuicTlsServer extends QuicTls {
 		if (protocol == null) {
 			throw TlsError.alert(NO_APPLICATION_PROTOCOL, "no application protocol in common");
 		}
+		config.presentFor(hello.serverName);
 		var scheme:Int = config.signer.choose(hello.signatureSchemes);
 		if (scheme < 0) {
 			throw TlsError.alert(HANDSHAKE_FAILURE, "the server's key signs with no scheme the client accepts");

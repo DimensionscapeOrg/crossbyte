@@ -42,6 +42,33 @@ class CertificateDer {
 		}
 	}
 
+	/**
+		The DER of every certificate in `source`, in order: a chain, from
+		PEM text with a block for each, or one certificate's DER. Empty when
+		it holds none, or one that cannot be read.
+	**/
+	public static function allOf(source:Bytes):Array<Bytes> {
+		var all:Array<Bytes> = [];
+		if (source == null || source.length == 0) {
+			return all;
+		}
+		if (source.get(0) == 0x30) {
+			return [source];
+		}
+		var text:String = source.toString();
+		var at:Int = text.indexOf("-----BEGIN CERTIFICATE-----");
+		while (at >= 0) {
+			var next:Int = text.indexOf("-----BEGIN CERTIFICATE-----", at + 1);
+			var der:Null<Bytes> = firstOf(Bytes.ofString(next < 0 ? text.substr(at) : text.substring(at, next)));
+			if (der == null) {
+				return [];
+			}
+			all.push(der);
+			at = next;
+		}
+		return all;
+	}
+
 	/** `der` as PEM text, as a certificate file holds it. **/
 	public static function pemOf(der:Bytes):String {
 		var body:String = haxe.crypto.Base64.encode(der);

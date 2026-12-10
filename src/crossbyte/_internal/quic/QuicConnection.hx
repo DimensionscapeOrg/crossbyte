@@ -82,8 +82,29 @@ class QuicConnection {
 	public var onClosed:Null<Void->Void> = null;
 	public var onDatagram:Null<Bytes->Void> = null;
 
+	/** Called when the peer allows more streams than it did: `openStream` may work where it did not. **/
+	public var onStreamsAllowed:Null<Void->Void> = null;
+
 	/** Called when the application has made something to send (a write, a close), outside `receive` and `onTimeout`: the endpoint sends soon after. **/
 	public var onWake:Null<Void->Void> = null;
+
+	/**
+		Whether to PING the peer when nothing has passed for half the idle
+		timeout, so the connection outlives a quiet spell (RFC 9000
+		§10.1.2): for while something is in progress on it.
+	**/
+	public var keepAlive(default, set):Bool = false;
+
+	@:noCompletion private function set_keepAlive(value:Bool):Bool {
+		if (value != keepAlive) {
+			keepAlive = value;
+			if (value) {
+				// So the owner asks for the timeout again.
+				__wake();
+			}
+		}
+		return value;
+	}
 
 	public final recovery:QuicRecovery;
 
@@ -177,6 +198,7 @@ class QuicConnection {
 
 	@:noCompletion private final __streams:Map<Int, QuicStream> = new Map();
 	@:noCompletion private final __sendQueue:Array<QuicStream> = [];
+	@:noCompletion private final __wentOut:Array<QuicStream> = [];
 	@:noCompletion private var __localStreamCount:Array<Float> = [0.0, 0.0];
 	@:noCompletion private var __peerStreamCount:Array<Float> = [0.0, 0.0];
 	@:noCompletion private var __peerMaxStreams:Array<Float> = [0.0, 0.0];
@@ -204,6 +226,7 @@ class QuicConnection {
 	@:noCompletion private var __idleTimeout:Float = 0.0;
 	@:noCompletion private var __idleDeadline:Float = 0.0;
 	@:noCompletion private var __elicitingSentSinceReceive:Bool = false;
+	@:noCompletion private var __pingAt:Float = 0.0;
 	@:noCompletion private var __closeDeadline:Float = 0.0;
 	@:noCompletion private var __closeFramePending:Bool = false;
 	@:noCompletion private var __closedReported:Bool = false;
@@ -446,6 +469,9 @@ class QuicConnection {
 		}
 		consider(recovery.lossDetectionTimer);
 		consider(__idleDeadline);
+		if (keepAlive && handshakeComplete) {
+			consider(__pingAt);
+		}
 		if (__elicitingSinceAck[APPLICATION] > 0) {
 			consider(__ackDeadline);
 		}
@@ -472,6 +498,10 @@ class QuicConnection {
 			closeReason = "idle timeout";
 			__finishClose();
 			return;
+		}
+		if (keepAlive && handshakeComplete && __pingAt > 0 && now >= __pingAt) {
+			__pingPending = true;
+			__pingAt = now + __idleTimeout / 2;
 		}
 		if (!pathValidated && now >= __pathDeadline) {
 			// The new address never answered: back to the old one.
@@ -734,6 +764,7 @@ class QuicConnection {
 		if (__idleTimeout > 0 && state < CLOSING) {
 			__idleDeadline = now + Math.max(__idleTimeout, 3 * recovery.ptoDuration());
 			__elicitingSentSinceReceive = false;
+			__pingAt = now + __idleTimeout / 2;
 		}
 		return true;
 	}
@@ -760,7 +791,6 @@ class QuicConnection {
 				var s:Null<QuicStream> = __streamFor(f.streamId, true);
 				if (s != null) {
 					s.__peerStop(f.errorCode);
-					s.reset(f.errorCode);
 				}
 			case QuicFrameType.MAX_DATA:
 				if (f.maximum > __peerMaxData) {
@@ -776,6 +806,9 @@ class QuicConnection {
 				var kind:Int = f.bidirectional ? 0 : 1;
 				if (f.maximum > __peerMaxStreams[kind]) {
 					__peerMaxStreams[kind] = f.maximum;
+					if (onStreamsAllowed != null) {
+						onStreamsAllowed();
+					}
 				}
 			case QuicFrameType.DATA_BLOCKED | QuicFrameType.STREAM_DATA_BLOCKED | QuicFrameType.STREAMS_BLOCKED:
 			case QuicFrameType.NEW_TOKEN:
@@ -1184,7 +1217,7 @@ class QuicConnection {
 
 	@:noCompletion private function __streamFrame(f:QuicFrame):Void {
 		var s:Null<QuicStream> = __streamFor(f.streamId, false);
-		if (s == null || s.resetByPeer >= 0 || s.__stopCode >= 0) {
+		if (s == null || s.resetByPeer >= 0) {
 			return;
 		}
 		var end:Float = f.offset + f.dataLength;
@@ -1206,7 +1239,15 @@ class QuicConnection {
 				return;
 			}
 		}
+		var highestBefore:Float = recv.highestOffset;
 		recv.insert(f.offset, __reader.bytes, f.dataOffset, f.dataLength);
+		if (recv.discarding) {
+			// Asked to stop, and what it had sent still arrives: not read, but
+			// counted, or the two sides would disagree about the window.
+			__consumed(recv.highestOffset - highestBefore);
+			__checkClosed(s);
+			return;
+		}
 		// Only for something new: a repeat of what has arrived says nothing.
 		if ((recv.readable > readableBefore || (!endKnown && recv.finalSize >= 0)) && s.onReadable != null) {
 			s.onReadable(s);
@@ -1230,7 +1271,7 @@ class QuicConnection {
 		}
 		__dataReceived += f.finalSize - recv.highestOffset;
 		// What was never read is given back to the connection's window.
-		__dataConsumed += f.finalSize - recv.readOffset;
+		__consumed(f.finalSize - recv.readOffset);
 		recv.setFinalSize(f.finalSize);
 		s.__peerReset(f.errorCode);
 		if (s.onReadable != null) {
@@ -1253,21 +1294,57 @@ class QuicConnection {
 
 	@:allow(crossbyte._internal.quic.QuicStream)
 	@:noCompletion private function __streamRead(s:QuicStream, n:Int):Void {
-		__dataConsumed += n;
+		__consumed(n);
 		var recv:QuicRecvBuffer = s.__recv;
 		if (recv.finalSize < 0 && s.__localMaxData - recv.readOffset < s.__window / 2) {
 			s.__localMaxData = recv.readOffset + s.__window;
 			s.__maxStreamDataPending = true;
 			__enqueue(s);
 		}
-		if (__localMaxData - __dataConsumed < config.initialMaxData / 2) {
-			__localMaxData = __dataConsumed + config.initialMaxData;
-			__maxDataPending = true;
-		}
 		__checkClosed(s);
 		if (__maxDataPending || s.__maxStreamDataPending) {
 			__wake();
 		}
+	}
+
+	/** Gives `n` bytes back to the connection's window: read, or never to be. **/
+	@:noCompletion private function __consumed(n:Float):Void {
+		__dataConsumed += n;
+		if (__localMaxData - __dataConsumed < config.initialMaxData / 2) {
+			__localMaxData = __dataConsumed + config.initialMaxData;
+			__maxDataPending = true;
+		}
+	}
+
+	/** What a stream holds unread, and all that arrives on it, will not be read. **/
+	@:allow(crossbyte._internal.quic.QuicStream)
+	@:noCompletion private function __streamDiscarded(s:QuicStream):Void {
+		var recv:QuicRecvBuffer = s.__recv;
+		__consumed(recv.highestOffset - recv.readOffset);
+		recv.discard();
+		__checkClosed(s);
+	}
+
+	/**
+		Calls `onWritable` of each stream some of whose data has gone out
+		since this was last called. For the endpoint, after a send.
+
+		@return Whether any was called, and so may have more to send.
+	**/
+	@:allow(crossbyte._internal.quic)
+	@:noCompletion private function __notifyWritable():Bool {
+		if (__wentOut.length == 0) {
+			return false;
+		}
+		var list:Array<QuicStream> = __wentOut.copy();
+		__wentOut.resize(0);
+		for (s in list) {
+			s.__wentOut = false;
+			if (s.onWritable != null && state < CLOSING && s.__resetCode < 0) {
+				s.onWritable(s);
+			}
+		}
+		return true;
 	}
 
 	@:noCompletion private function __enqueue(s:QuicStream):Void {
@@ -1849,6 +1926,10 @@ class QuicConnection {
 			return wrote;
 		}
 		__dataSent += send.sentOffset - before;
+		if (s.onWritable != null && !s.__wentOut && send.sentOffset > before) {
+			s.__wentOut = true;
+			__wentOut.push(s);
+		}
 		QuicFrameWriter.stream(w, id, chunk.offset, null, 0, 0, chunk.fin, true);
 		// `stream` wrote a length of 0 with no data: write the real length and the data.
 		w.position -= 1;

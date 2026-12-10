@@ -55,6 +55,13 @@ final class QuicSendBuffer {
 		return __length;
 	}
 
+	/** Bytes written and never yet sent. **/
+	public var unsent(get, never):Int;
+
+	private inline function get_unsent():Int {
+		return Std.int(writeOffset - sentOffset);
+	}
+
 	public function write(source:Bytes, offset:Int, length:Int):Void {
 		if (finWritten) {
 			throw "the stream is already finished";

@@ -31,6 +31,16 @@ final class QuicStream {
 	/** Called when everything written, and the end, has been acknowledged. **/
 	public var onComplete:Null<QuicStream->Void> = null;
 
+	/**
+		Called once some of what was written has gone out, so `unsent` has
+		fallen: where a writer that waits for room writes more. Never in the
+		middle of a send.
+	**/
+	public var onWritable:Null<QuicStream->Void> = null;
+
+	/** Called when the peer asks this side to stop sending, which resets the stream's sending half. **/
+	public var onStopped:Null<QuicStream->Void> = null;
+
 	/** The peer's RESET_STREAM error code once it has reset its side; -1 otherwise. **/
 	public var resetByPeer(default, null):Float = -1.0;
 
@@ -79,6 +89,10 @@ final class QuicStream {
 	@:allow(crossbyte._internal.quic.QuicConnection)
 	@:noCompletion private var __closedCounted:Bool = false;
 
+	/** Whether this is among the streams `onWritable` is to be called for. **/
+	@:allow(crossbyte._internal.quic.QuicConnection)
+	@:noCompletion private var __wentOut:Bool = false;
+
 	@:allow(crossbyte._internal.quic.QuicConnection)
 	@:noCompletion private function new(connection:QuicConnection, id:Int, local:Bool, peerMaxData:Float, localMaxData:Float) {
 		this.connection = connection;
@@ -123,6 +137,34 @@ final class QuicStream {
 
 	private inline function get_buffered():Int {
 		return __send.buffered;
+	}
+
+	/** Bytes written that have never been sent: waiting for flow control or congestion control to let them go. **/
+	public var unsent(get, never):Int;
+
+	private inline function get_unsent():Int {
+		return __send.unsent;
+	}
+
+	/** Bytes of what was written that have been sent at least once. **/
+	public var sent(get, never):Float;
+
+	private inline function get_sent():Float {
+		return __send.sentOffset;
+	}
+
+	/** Whether this side has reset its sending half, so that it takes nothing more. **/
+	public var isReset(get, never):Bool;
+
+	private inline function get_isReset():Bool {
+		return __resetCode >= 0;
+	}
+
+	/** Whether this side has asked the peer to stop sending: nothing more will be read. **/
+	public var isStopped(get, never):Bool;
+
+	private inline function get_isStopped():Bool {
+		return __stopCode >= 0;
 	}
 
 	/** Bytes that can be read in order now. **/
@@ -175,7 +217,7 @@ final class QuicStream {
 		}
 		__stopCode = errorCode;
 		__stopPending = true;
-		__recv.discard();
+		connection.__streamDiscarded(this);
 		connection.__streamWritten(this);
 	}
 
@@ -187,7 +229,14 @@ final class QuicStream {
 
 	@:allow(crossbyte._internal.quic.QuicConnection)
 	@:noCompletion private function __peerStop(code:Float):Void {
+		if (stopRequested >= 0) {
+			return;
+		}
 		stopRequested = code;
+		reset(code);
+		if (onStopped != null) {
+			onStopped(this);
+		}
 	}
 
 	/** Whether the stream is done with in both directions, and its state can go. **/

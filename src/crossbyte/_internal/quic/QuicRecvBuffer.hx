@@ -32,7 +32,7 @@ final class QuicRecvBuffer {
 	private function get_buffered():Int {
 		var total:Int = 0;
 		for (c in __chunks) {
-			total += c.data.length;
+			total += c.length;
 		}
 		return total;
 	}
@@ -59,6 +59,10 @@ final class QuicRecvBuffer {
 		if (end > highestOffset) {
 			highestOffset = end;
 		}
+		if (discarding) {
+			readOffset = highestOffset;
+			return;
+		}
 		// What lies below the read position has been delivered already.
 		if (offset < readOffset) {
 			var skip:Int = Std.int(readOffset - offset);
@@ -72,13 +76,13 @@ final class QuicRecvBuffer {
 		// Keep only the bytes no chunk holds yet, as the gaps between chunks.
 		var i:Int = 0;
 		while (length > 0) {
-			while (i < __chunks.length && __chunks[i].offset + __chunks[i].data.length <= offset) {
+			while (i < __chunks.length && __chunks[i].offset + __chunks[i].length <= offset) {
 				i++;
 			}
 			var gapEnd:Float = i < __chunks.length ? __chunks[i].offset : offset + length;
 			if (gapEnd > offset) {
 				var take:Int = Std.int((gapEnd < offset + length ? gapEnd : offset + length) - offset);
-				__chunks.insert(i, {offset: offset, data: source.sub(at, take)});
+				__chunks.insert(i, new RecvChunk(offset, source.sub(at, take)));
 				i++;
 				offset += take;
 				at += take;
@@ -88,7 +92,7 @@ final class QuicRecvBuffer {
 				continue;
 			}
 			// Step over the chunk that holds these bytes already.
-			var covered:Float = __chunks[i].offset + __chunks[i].data.length - offset;
+			var covered:Float = __chunks[i].offset + __chunks[i].length - offset;
 			if (covered > 0) {
 				var skip:Int = covered > length ? length : Std.int(covered);
 				offset += skip;
@@ -109,8 +113,8 @@ final class QuicRecvBuffer {
 			if (c.offset != at) {
 				break;
 			}
-			total += c.data.length;
-			at += c.data.length;
+			total += c.length;
+			at += c.length;
 		}
 		return total;
 	}
@@ -120,14 +124,14 @@ final class QuicRecvBuffer {
 		var done:Int = 0;
 		while (done < length && __chunks.length > 0 && __chunks[0].offset == readOffset) {
 			var chunk:RecvChunk = __chunks[0];
-			var take:Int = chunk.data.length < length - done ? chunk.data.length : length - done;
-			target.blit(at + done, chunk.data, 0, take);
+			var take:Int = chunk.length < length - done ? chunk.length : length - done;
+			target.blit(at + done, chunk.data, chunk.start, take);
 			done += take;
 			readOffset += take;
-			if (take == chunk.data.length) {
+			if (take == chunk.length) {
 				__chunks.shift();
 			} else {
-				__chunks[0] = {offset: chunk.offset + take, data: chunk.data.sub(take, chunk.data.length - take)};
+				chunk.skip(take);
 			}
 		}
 		return done;
@@ -140,13 +144,34 @@ final class QuicRecvBuffer {
 		return finalSize >= 0 && readOffset >= finalSize;
 	}
 
-	/** Drops everything held: a reset stream's data is never read. **/
+	/** Whether what arrives is dropped, counted as read: see `discard`. **/
+	public var discarding(default, null):Bool = false;
+
+	/** Drops everything held, and whatever arrives from here: it will never be read. **/
 	public function discard():Void {
+		discarding = true;
 		__chunks.resize(0);
+		readOffset = highestOffset;
 	}
 }
 
-private typedef RecvChunk = {
-	var offset:Float;
-	var data:Bytes;
+/** Bytes from stream offset `offset`: those of `data` from `start`. **/
+private final class RecvChunk {
+	public var offset(default, null):Float;
+	public var start(default, null):Int = 0;
+	public var length(default, null):Int;
+	public final data:Bytes;
+
+	public function new(offset:Float, data:Bytes) {
+		this.offset = offset;
+		this.data = data;
+		length = data.length;
+	}
+
+	/** Leaves out the first `count` bytes, which have been read. **/
+	public inline function skip(count:Int):Void {
+		offset += count;
+		start += count;
+		length -= count;
+	}
 }

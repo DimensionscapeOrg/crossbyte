@@ -300,6 +300,105 @@ class QuicConnectionTest extends utest.Test {
 		Assert.equals("idle timeout", n.client.closeReason);
 	}
 
+	public function testAQuietConnectionIsKeptUpWhenAskedTo():Void {
+		if (!ready()) {
+			return;
+		}
+		var idle:QuicConnectionConfig = new QuicConnectionConfig();
+		idle.maxIdleTimeout = 2000.0;
+		var n:QuicNetwork = network(null, idle);
+		Assert.isTrue(n.run(() -> confirmed(n), 5.0));
+		n.server.keepAlive = true;
+		var sent:Int = n.sentToClient;
+		n.run(() -> false, 20.0);
+		Assert.equals(QuicConnection.ESTABLISHED, n.client.state);
+		Assert.equals(QuicConnection.ESTABLISHED, n.server.state);
+		// A ping a second, and not many times that.
+		Assert.isTrue(n.sentToClient - sent >= 15 && n.sentToClient - sent <= 60, 'sent ${n.sentToClient - sent}');
+		n.server.keepAlive = false;
+		Assert.isTrue(n.run(() -> n.client.isClosed && n.server.isClosed, 10.0));
+		// And a peer that has gone is not waited for.
+		n = network(null, idle);
+		Assert.isTrue(n.run(() -> confirmed(n), 5.0));
+		n.server.keepAlive = true;
+		n.lossRate = 1.0;
+		Assert.isTrue(n.run(() -> n.server.isClosed, 10.0), "the server waits on no one");
+	}
+
+	public function testStoppedStreamsAreCountedAndLetGo():Void {
+		if (!ready()) {
+			return;
+		}
+		var small:QuicConnectionConfig = new QuicConnectionConfig();
+		small.initialMaxData = 20000.0;
+		small.initialMaxStreamsBidi = 5.0;
+		var n:QuicNetwork = network(null, small);
+		var stopped:Int = 0;
+		n.onServer = (server) -> server.onStream = (s) -> s.onReadable = (s) -> {
+			if (!s.isStopped) {
+				// What has come is never read, and the rest still comes.
+				stopped++;
+				s.stopSending(9);
+				s.finish();
+			}
+		};
+		Assert.isTrue(n.run(() -> confirmed(n), 5.0));
+		// Twenty times the window and forty times the streams there are: each
+		// must be given back though not a byte is read. Half end as they
+		// are asked to stop, and so may never say they were reset.
+		var opened:Int = 0;
+		Assert.isTrue(n.run(() -> {
+			while (opened < 200) {
+				var s:Null<QuicStream> = n.client.openStream(true);
+				if (s == null) {
+					return false;
+				}
+				s.write(pattern(opened % 2 == 0 ? 1000 : 9000, opened));
+				s.finish();
+				opened++;
+			}
+			return stopped == 200;
+		}, 60.0), 'stopped $stopped of $opened');
+	}
+
+	public function testAWriterIsToldAsItsDataGoesOut():Void {
+		if (!ready()) {
+			return;
+		}
+		var n:QuicNetwork = network();
+		var server:Null<QuicStream> = null;
+		n.onServer = (c) -> c.onStream = (s) -> server = s;
+		Assert.isTrue(n.run(() -> confirmed(n), 5.0));
+		var left:Int = 1000000;
+		var most:Int = 0;
+		var s:QuicStream = n.client.openStream(true);
+		var more:QuicStream->Void = null;
+		more = (s) -> {
+			while (left > 0 && s.unsent < 16384) {
+				s.write(pattern(4096, left));
+				left -= 4096;
+			}
+			if (s.unsent > most) {
+				most = s.unsent;
+			}
+			if (left <= 0) {
+				s.onWritable = null;
+				s.finish();
+			}
+		};
+		s.onWritable = more;
+		more(s);
+		var got:Int = 0;
+		Assert.isTrue(n.run(() -> {
+			if (server != null) {
+				got += server.readAll().length;
+			}
+			return server != null && server.finished;
+		}, 60.0), 'read $got, $left left to write');
+		Assert.equals(1003520, got);
+		Assert.isTrue(most < 16384 + 4096, 'held $most');
+	}
+
 	public function testResetAndStopSendingReachThePeer():Void {
 		if (!ready()) {
 			return;

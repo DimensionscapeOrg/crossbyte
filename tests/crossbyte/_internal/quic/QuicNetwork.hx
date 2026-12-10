@@ -92,6 +92,11 @@ class QuicNetwork {
 			if (next == Math.POSITIVE_INFINITY) {
 				return until();
 			}
+			if (next > deadline) {
+				// Nothing until then.
+				now = deadline;
+				return until();
+			}
 			if (next > now) {
 				now = next;
 				spins = 0;
@@ -129,6 +134,9 @@ class QuicNetwork {
 		for (_ in 0...10000) {
 			var n:Int = c.send(__buffer, now);
 			if (n <= 0) {
+				if (c.__notifyWritable()) {
+					continue;
+				}
 				return;
 			}
 			__post(__buffer.sub(0, n), fromClient);

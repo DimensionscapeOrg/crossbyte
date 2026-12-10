@@ -51,8 +51,14 @@ class QuicEndpoint implements DatagramReceiver implements QuicCidIssuer {
 	/** Called with each connection a client makes to this server, once its handshake is done, before any of its streams. **/
 	public var onConnection:Null<QuicConnection->Void> = null;
 
+	/** Called on Node when the port could not be bound, with why: there that is known only later. **/
+	public var onBindFailed:Null<String->Void> = null;
+
 	/** Whether every client is asked to Retry, rather than only under pressure. **/
 	public var alwaysRetry:Bool = false;
+
+	/** Whether a new client is taken on; while not, one is left unanswered, as by a closed port. **/
+	public var accepting:Bool = true;
 
 	/** Handshakes in progress past which a new client is asked to Retry. **/
 	public var retryAbove:Int = 256;
@@ -109,10 +115,15 @@ class QuicEndpoint implements DatagramReceiver implements QuicCidIssuer {
 		__open(port, address, true);
 	}
 
+	/** Serves the handshakes from here on with `tls`. **/
+	public function setTls(tls:QuicTlsServerConfig):Void {
+		__serverTls = tls;
+	}
+
 	/** Connects to `host` at `port`, from this endpoint's socket, opened on any free port if it is not yet. **/
 	public function connect(host:String, port:Int, tls:QuicTlsClientConfig):QuicConnection {
 		if (__socket == null) {
-			__open(0, "0.0.0.0", false);
+			__open(0, host.indexOf(":") >= 0 ? "::" : "0.0.0.0", false);
 		}
 		var cid:Bytes = __freshCid();
 		var c:QuicConnection = QuicConnection.client(config, tls, haxe.Timer.stamp(), cid);
@@ -161,6 +172,13 @@ class QuicEndpoint implements DatagramReceiver implements QuicCidIssuer {
 
 	@:noCompletion private function __open(port:Int, address:String, server:Bool):Void {
 		var socket:DatagramSocket = new DatagramSocket();
+		#if nodejs
+		socket.addEventListener(crossbyte.events.IOErrorEvent.IO_ERROR, (e) -> {
+			if (socket.localPort == 0 && __socket == socket && onBindFailed != null) {
+				onBindFailed(e.text);
+			}
+		});
+		#end
 		socket.bind(port, address);
 		if (server && DatagramSocket.bufferSizeSupported) {
 			socket.receiveBufferSize = RECEIVE_BUFFER;
@@ -187,11 +205,7 @@ class QuicEndpoint implements DatagramReceiver implements QuicCidIssuer {
 		}
 		var c:Null<QuicConnection> = __routeTo(bytes, h.dcidOffset, h.dcidLength);
 		if (c != null) {
-			__busy = true;
-			c.receive(bytes, 0, length, haxe.Timer.stamp(), address, port);
-			__busy = false;
-			__flush(c);
-			__flushWoken();
+			__receive(c, bytes, length, haxe.Timer.stamp(), address, port);
 			return;
 		}
 		if (!h.isLong) {
@@ -208,7 +222,7 @@ class QuicEndpoint implements DatagramReceiver implements QuicCidIssuer {
 			}
 			return;
 		}
-		if (__serverTls == null) {
+		if (__serverTls == null || !accepting) {
 			return;
 		}
 		if (h.type == QuicPacketType.UNSUPPORTED_VERSION || config.versions.indexOf(h.version) < 0) {
@@ -255,8 +269,20 @@ class QuicEndpoint implements DatagramReceiver implements QuicCidIssuer {
 				onConnection(c);
 			}
 		};
+		__receive(c, bytes, length, now, address, port);
+	}
+
+	/** Hands a datagram to its connection, then sends what that gave it to send. **/
+	@:noCompletion private function __receive(c:QuicConnection, bytes:Bytes, length:Int, now:Float, address:String, port:Int):Void {
 		__busy = true;
-		c.receive(bytes, 0, length, now, address, port);
+		try {
+			c.receive(bytes, 0, length, now, address, port);
+		} catch (error:Dynamic) {
+			__busy = false;
+			__flush(c);
+			__flushWoken();
+			throw error;
+		}
 		__busy = false;
 		__flush(c);
 		__flushWoken();
@@ -358,16 +384,33 @@ class QuicEndpoint implements DatagramReceiver implements QuicCidIssuer {
 		var out:Bytes = __out;
 		for (_ in 0...10000) {
 			var n:Int = c.send(out, haxe.Timer.stamp());
-			if (n <= 0) {
+			if (n > 0) {
+				__transmit(n, c.sendAddress, c.sendPort);
+			} else if (!__notifyWritable(c)) {
+				// Nothing to send, and no one waiting for that to write more.
 				break;
 			}
-			__transmit(n, c.sendAddress, c.sendPort);
 		}
 		if (c.isClosed) {
 			__forget(c);
 		} else {
 			__arm(c);
 		}
+	}
+
+	/** Tells `c`'s writers what has gone out; whether any was told. What they write waits for the flush under way. **/
+	@:noCompletion private function __notifyWritable(c:QuicConnection):Bool {
+		var busy:Bool = __busy;
+		__busy = true;
+		var told:Bool;
+		try {
+			told = @:privateAccess c.__notifyWritable();
+		} catch (error:Dynamic) {
+			__busy = busy;
+			throw error;
+		}
+		__busy = busy;
+		return told;
 	}
 
 	/** Sends the first `length` bytes of `__out` to `address` and `port`. **/
@@ -417,7 +460,14 @@ class QuicEndpoint implements DatagramReceiver implements QuicCidIssuer {
 		}
 		c.__timerAt = 0.0;
 		__busy = true;
-		c.onTimeout(now);
+		try {
+			c.onTimeout(now);
+		} catch (error:Dynamic) {
+			__busy = false;
+			__flush(c);
+			__flushWoken();
+			throw error;
+		}
 		__busy = false;
 		__flush(c);
 		__flushWoken();
