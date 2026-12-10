@@ -32,8 +32,9 @@ class or method runs without a rebuild.
 
 The database suites (`ci/mysql-tests.hxml`, `ci/postgres-tests.hxml`, `ci/mongo-tests.hxml`) need a real server,
 and the interop harnesses under `ci/interop`, `ci/relay` and `ci/rudp-interop` need Node and a native build of their
-peer. `ci/quic-interop` runs QUIC against [quic-go](https://github.com/quic-go/quic-go), and needs Go and `openssl` as
-well; `ci/quic-interop/run.js` says how.
+peer. `ci/quic-interop` runs QUIC and HTTP/3 against [quic-go](https://github.com/quic-go/quic-go), and needs Go and
+`openssl` as well; `ci/quic-interop/run.js` says how. Its `chrome.js` runs Chrome against the HTTP/3 server, and needs
+puppeteer.
 
 ## Documentation examples
 

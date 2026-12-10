@@ -1,6 +1,7 @@
 // Runs CrossByte's QUIC against quic-go's, in both directions, over loopback:
 // what the suite's own tests cannot show, since there both ends are CrossByte
-// and would share a misreading of the RFCs.
+// and would share a misreading of the RFCs. The HTTP/3 cases run CrossByte's
+// HTTPServer and its client against quic-go's http3.
 //
 // Usage: node ci/quic-interop/run.js [--end native|node|jvm|go] [--case name] [--verbose]
 //
@@ -191,12 +192,23 @@ const CASES = [
   // bad_certificate (or Go's word for a certificate it cannot trust), unknown_ca: the client's own.
   { name: 'wrong name', run: 'refused', client: ['-name', 'example.com'], refused: /transport 0x12a .*remote=false/ },
   { name: 'unknown issuer', run: 'refused', ca: 'other', refused: /transport 0x1(2a|30) .*remote=false/ },
+  // HTTP/3: an HTTPServer, and the client URLLoader has.
+  { name: 'h3 get', h3: true },
+  { name: 'h3 head', h3: true },
+  { name: 'h3 status', h3: true },
+  { name: 'h3 fields', h3: true },
+  { name: 'h3 pieces', h3: true },
+  { name: 'h3 upload', h3: true },
+  { name: 'h3 download', h3: true },
+  { name: 'h3 many', h3: true },
+  { name: 'h3 cancel', h3: true },
+  { name: 'h3 lossy', run: 'h3 many', h3: true, loss: 0.03, delay: 5 },
 ];
 
 async function runCase(serverEnd, clientEnd, c) {
   const cert = c.cert || 'ec';
   const ours = (end) => (end !== 'go' && c.ours) || [];
-  const serverArgs = ['server', '-cert', at(`${cert}.pem`), '-key', at(`${cert}.key`)].concat(c.server || [], ours(serverEnd),
+  const serverArgs = [c.h3 ? 'h3server' : 'server', '-cert', at(`${cert}.pem`), '-key', at(`${cert}.key`)].concat(c.server || [], ours(serverEnd),
     c.restart ? ['-reset-key', RESET_KEY] : []);
   let server = start(serverEnd, serverArgs);
   let relay = null;
@@ -209,7 +221,7 @@ async function runCase(serverEnd, clientEnd, c) {
       target = relay.port;
     }
     const started = Date.now();
-    const client = start(clientEnd, ['client', '-addr', `127.0.0.1:${target}`, '-ca', at(`${c.ca || 'ca'}.pem`), '-case', c.run || c.name].concat(c.client || [], ours(clientEnd)));
+    const client = start(clientEnd, [c.h3 ? 'h3client' : 'client', '-addr', `127.0.0.1:${target}`, '-ca', at(`${c.ca || 'ca'}.pem`), '-case', c.run || c.name].concat(c.client || [], ours(clientEnd)));
     if (c.restart) {
       // Gone without a word, and back on the same port with the same key.
       await printed(client, /CONNECTED/, 10000);
@@ -229,7 +241,7 @@ async function runCase(serverEnd, clientEnd, c) {
       const own = serverEnd !== 'go' ? server.output : client.output;
       if (c.suite && !own.includes(`suite ${c.suite}`)) problems.push(`not suite ${c.suite}`);
       if (c.expect && !c.expect.test(client.output)) problems.push(`the client's output does not match ${c.expect}`);
-      if (c.closes !== false && !(await printed(server, /CLOSED application 42 "done" remote=true/, 5000))) problems.push('the server did not hear the close');
+      if (c.closes !== false && !c.h3 && !(await printed(server, /CLOSED application 42 "done" remote=true/, 5000))) problems.push('the server did not hear the close');
     }
     const text = `${took} ms${relay ? `, ${relay.lost()} lost` : ''}`;
     const detail = `client: ${client.output.trim().replace(/\s+/g, ' ')} | server: ${server.output.trim().replace(/\s+/g, ' ')}`;

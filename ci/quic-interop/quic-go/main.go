@@ -67,6 +67,10 @@ func main() {
 		server(*cert, *key, *alpn, *retry, *curve, *port, *resetKey, config)
 	case "client":
 		client(*addr, *ca, *host, *alpn, *name, config)
+	case "h3server":
+		h3server(*cert, *key, *port, config)
+	case "h3client":
+		h3client(*addr, *ca, *name, config)
 	default:
 		fail(64, "server or client")
 	}
@@ -211,7 +215,9 @@ func client(addr, ca, host, alpn, name string, config *quic.Config) {
 	if name == "await reset" {
 		// The runner restarts the server; this keeps talking until told.
 		for conn.Context().Err() == nil {
-			conn.SendDatagram([]byte("still there?"))
+			// Large enough to be answered: quic-go resets nothing of 42
+			// bytes or less, which could be a reset itself.
+			conn.SendDatagram(make([]byte, 200))
 			time.Sleep(100 * time.Millisecond)
 		}
 		var reset *quic.StatelessResetError

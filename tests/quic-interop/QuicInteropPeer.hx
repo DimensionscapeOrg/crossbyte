@@ -28,6 +28,8 @@ import haxe.io.BytesBuffer;
 	99, `S` to be asked to stop with 88; a unidirectional stream is answered
 	with one carrying the same, and a datagram with the same datagram.
 
+	Its HTTP/3 half is `H3Interop`.
+
 	The server prints `PORT <n>`, and `CLOSED` with the reason as each
 	connection ends. A client prints `OK` and exits 0 when its case worked.
 **/
@@ -37,6 +39,7 @@ class QuicInteropPeer extends HostApplication {
 	static var code:Int = 2;
 	static var endpoint:QuicEndpoint;
 	static var announced:Bool = true;
+	static var portOf:Void->Int = () -> endpoint.localPort;
 
 	function new() {
 		super();
@@ -71,6 +74,13 @@ class QuicInteropPeer extends HostApplication {
 			if (args[0] == "server") {
 				server(flags, alpn, config);
 				run(300.0);
+			} else if (args[0] == "h3server") {
+				H3Interop.server(flags);
+				announced = false;
+				run(300.0);
+			} else if (args[0] == "h3client") {
+				H3Interop.client(flags);
+				run(40.0);
 			} else {
 				client(flags, alpn, config);
 				run(40.0);
@@ -341,9 +351,9 @@ class QuicInteropPeer extends HostApplication {
 	}
 
 	static function tick():Void {
-		if (!announced && endpoint.localPort > 0) {
+		if (!announced && portOf() > 0) {
 			announced = true;
-			say("PORT " + endpoint.localPort);
+			say("PORT " + portOf());
 		}
 		for (w in waits.copy()) {
 			if (w.test()) {
