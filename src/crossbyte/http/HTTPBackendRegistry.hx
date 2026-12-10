@@ -69,8 +69,8 @@ class HTTPBackendRegistry {
 	 * The cost is that `crossbyte.http.HTTP2Backend` and `HTTP3Backend`, and
 	 * the protocols behind them, are reachable from here, so they link into
 	 * any build that makes HTTP requests at all rather than only into ones
-	 * that ask for them. Measured at roughly 170 KB for HTTP/2 on a 4 MB
-	 * native binary.
+	 * that ask for them. Measured natively at roughly 170 KB for HTTP/2, and
+	 * 0.9 MB for HTTP/3 and the QUIC and TLS under it.
 	 *
 	 * Setting this to `false` stops the registration but not the linkage: the
 	 * reference still exists, so the code is still reachable. Compile with

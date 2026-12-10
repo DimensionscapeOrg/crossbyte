@@ -391,6 +391,50 @@ class HTTPServerH3Test extends utest.Test {
 		});
 	}
 
+	public function testABodyWaitsForTheRoomEveryConnectionShares(async:Async):Void {
+		var held:Array<HTTPRequestHandler> = [];
+		var rig:Null<H3Rig> = H3Rig.make(async, (handler) -> {
+			if (handler.requestPath == "/hold") {
+				held.push(handler);
+			} else {
+				handler.respond(200, "text/plain", Std.string(handler.requestBody.length));
+			}
+		}, (config) -> {
+			config.maxRequestBodySize = 100000;
+			config.maxRequestBodyMemory = 100000;
+			config.requestTimeout = 1.5;
+		});
+		if (rig == null) {
+			return;
+		}
+		rig.run(() -> {
+			rig.send("POST", "/hold", null, H3Rig.bytesOf(90000), (_) -> {});
+			rig.wait(() -> held.length == 1, 5, () -> {
+				Assert.equals(90000.0, rig.server.heldRequestBodyBytes);
+				var length:String = null;
+				rig.send("POST", "/next", null, H3Rig.bytesOf(50000), (r) -> length = r.failure == null ? r.stream.takeBody().toString() : r.failure);
+				rig.idle(0.5, () -> {
+					Assert.isNull(length, "a body was read with no room for it");
+					// The first is answered, and its room goes to the second.
+					held[0].respond(200, "text/plain", "ok");
+					rig.wait(() -> length != null, 5, () -> {
+						Assert.equals("50000", length);
+						rig.send("POST", "/hold", null, H3Rig.bytesOf(90000), (_) -> {});
+						rig.wait(() -> held.length == 2, 5, () -> {
+							// No one answers this time, and the wait is the
+							// server's, so the client may send it again.
+							rig.send("POST", "/late", null, H3Rig.bytesOf(50000), (r) -> {
+								Assert.isTrue(r.retryable, r.failure);
+								held[1].respond(200, "text/plain", "ok");
+								rig.wait(() -> rig.server.heldRequestBodyBytes == 0, 5, () -> rig.close());
+							});
+						});
+					});
+				});
+			});
+		});
+	}
+
 	public function testAnIdleConnectionIsClosed(async:Async):Void {
 		var rig:Null<H3Rig> = H3Rig.make(async, (handler) -> handler.respond(200, "text/plain", "ok"), (config) -> config.keepAliveTimeout = 0.5);
 		if (rig == null) {

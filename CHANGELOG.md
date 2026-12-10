@@ -4,6 +4,24 @@ All notable changes to CrossByte will be documented in this file.
 
 ## Unreleased
 
+### Added
+
+#### HTTP
+
+- HTTP/3, by `HTTPServerConfig.http3Enabled`: a server with TLS answers it
+  too, on UDP beside its TCP port (`HTTPServer.http3Port`), and says so in
+  `Alt-Svc` on its HTTP/1.1 and HTTP/2 responses, which is how browsers
+  come to use it. Every request goes through the same middleware, routes
+  and limits, with `HTTPRequestHandler.httpVersion` `"HTTP/3"`. Natively,
+  on the jvm and on Node.
+- `URLRequest.httpVersion = HTTP_3` loads an `https` URL over HTTP/3,
+  natively and on the jvm, through the bundled `HTTP3Backend`. Requests to
+  one origin share a connection, and certificate checks, pins, timeouts,
+  limits and redirects work as they do over HTTP/2; a client certificate
+  cannot be presented.
+- `-D crossbyte_no_http3` leaves HTTP/3 out of a program, about 0.9 MB of a
+  native one.
+
 ## 1.1.0 - 2026-12-09
 
 ### Added

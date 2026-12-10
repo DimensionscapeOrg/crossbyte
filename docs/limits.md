@@ -357,6 +357,9 @@ request as it arrives:
 | `requestIdleTimeout` | none | time with nothing arriving on a request still arriving; answered `408` |
 | `keepAliveTimeout` | 5 s | a connection between requests |
 
+What bounds an HTTP/2 connection bounds an HTTP/3 one the same: `maxConnections` and `maxConnectionsPerAddress`,
+`http2MaxRequestBodyBuffer`, `http2MaxResetStreams` and `maxOutputBufferSize`.
+
 `requestTimeout` is also a floor on a client's speed: 100 MiB in 60 seconds is 14 Mbit/s. To take slower uploads, set
 `requestIdleTimeout` and raise `requestTimeout`. As for an HTTP client, an idle timeout alone does not bound a
 request: a client sending a byte at a time resets it with every byte, so keep a `requestTimeout` of some length
@@ -373,10 +376,11 @@ others are answered:
   sent its `100` once there is room;
 - an HTTP/2 connection's window is opened only as its streams need it, and not past the 64 KB the protocol gives it
   while there is no room, so a client keeping to it sends nothing more;
+- an HTTP/3 request's body is left unread, so QUIC's own windows hold its client back;
 - `requestTimeout` goes on counting, and `requestIdleTimeout` stops. A request whose deadline passes while it waits is
   answered `503` with `Retry-After: 1`, not `408`, since the wait was the server's. Under HTTP/1.1 the connection then
-  closes; under HTTP/2 a body not yet handed to the application is reset with `REFUSED_STREAM`, which tells the client
-  it may send it again.
+  closes; under HTTP/2 a body not yet handed to the application is reset with `REFUSED_STREAM`, and under HTTP/3 with
+  `H3_REQUEST_REJECTED`, either of which tells the client it may send it again.
 
 What had already arrived when the limit was reached can take the count past it: one pass of the socket (a megabyte at
 most) on each HTTP/1.1 connection reading a body, and 64 KB on each HTTP/2 connection. A body read as it arrives

@@ -209,7 +209,7 @@ final class H3ServerStream extends H3Stream {
 		owner.release(this);
 	}
 
-	/** The request did not all arrive in time: answered `408`, or `503` when the wait was for room. **/
+	/** The request did not all arrive in time: answered `408`, unless the wait was this side's, for room. **/
 	public function expire():Void {
 		__body = null;
 		owner.release(this);
@@ -218,10 +218,20 @@ final class H3ServerStream extends H3Stream {
 			refuse(REQUEST_INCOMPLETE, "its head did not arrive in time");
 			return;
 		}
+		if (starved && !request.bodyStreamed) {
+			reject();
+			return;
+		}
 		request.timedOut = true;
 		request.waitedForRoom = starved;
 		owner.serve(this);
 		stopReading(H3ErrorCode.NO_ERROR);
+	}
+
+	/** Turns the request away unserved, which tells its client it may send it again (RFC 9114 §4.1.1). **/
+	public function reject():Void {
+		cancel(H3ErrorCode.REQUEST_REJECTED);
+		giveUp(false);
 	}
 
 	/** Stops a streamed body, or lets it go on; stopped, its clocks stop too. **/

@@ -109,7 +109,8 @@ Not proven: it needs a Mac to build and run on. Expect to need:
 
 Each runtime is a thread, and they run at once. MySQL goes through Connector/J on the class path, without the TLS or
 limit settings of the native client. Reliable UDP encryption uses CrossByte's own ChaCha20-Poly1305, since Java 8
-has none. ALPN, and so HTTP/2 over TLS, works natively and on the jvm only.
+has none. ALPN, and so HTTP/2 over TLS, works natively and on the jvm only. HTTP/3 works on both, client and server,
+and on Node for a server; Java 8 has neither X25519 nor ChaCha20-Poly1305, so there it offers P-256 and AES.
 
 A TCP, UDP or reliable UDP message allocates nothing on a runtime's side, under Java 8 and from Java 11, but for one
 thing in the JDK: its selector boxes the descriptor of each socket it finds ready once the number is past 127, as a
@@ -210,7 +211,7 @@ throw when called rather than stopping the load.
 **What is not there.** Neither target has a secure random source, so `SecureRandom.isSupported` is false and
 everything that needs one refuses, saying so: `BCrypt.hash`, PKCE, WebSocket clients, STUN, TURN, ICE and WebRTC.
 Both are IPv4 only. IPC and the libsodium, BLAKE3 and mbedTLS crypto are native only, and ALPN (so HTTP/2 over TLS)
-is native or jvm.
+and HTTP/3 are native or jvm.
 
 A datagram socket's buffers cannot be sized (`DatagramSocket.bufferSizeSupported` is false: they read 0, and
 setting them throws), so on macOS neither target sends a datagram past 9,216 bytes, the send buffer it starts with.

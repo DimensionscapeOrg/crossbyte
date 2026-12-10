@@ -122,7 +122,8 @@ config.middleware.push(router.middleware());
 var server = new HTTPServer(config);
 ```
 
-Each request is served on its connection's runtime, HTTP/1.1 and HTTP/2 alike. `maxConnections`, the rate limiter
+Each request is served on its connection's runtime, HTTP/1.1 and HTTP/2 alike. HTTP/3 connections are all served on
+the server's own. `maxConnections`, the rate limiter
 and the metrics count every runtime's connections together, and `drain()`, `close()` and `stopAccepting()` cover all
 of them.
 

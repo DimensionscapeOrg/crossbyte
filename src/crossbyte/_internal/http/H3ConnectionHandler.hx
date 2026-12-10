@@ -143,8 +143,8 @@ final class H3ConnectionHandler {
 		__sectionsHeld += stream.sectionSize;
 		if (__bodyBudget > 0 && __sectionsHeld > __bodyBudget >> 2 && __sectionsHeld > stream.sectionSize) {
 			// Flow control cannot hold a head back, so what they come to has
-			// a limit of its own; the client may send it again.
-			stream.refuse(REQUEST_REJECTED, "too many requests whose bodies are to come");
+			// a limit of its own.
+			stream.reject();
 			return;
 		}
 		var request:H2ServerRequest = stream.request;
