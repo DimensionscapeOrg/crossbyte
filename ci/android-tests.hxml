@@ -3,6 +3,7 @@
 # how. Needs ANDROID_NDK_ROOT (or Lime's or hxcpp's config naming it).
 # ci/android-tests-arm64.hxml is the same for a phone's arm64.
 -cp src
+--macro crossbyte._internal.macro.StdOverrides.use()
 -lib emitter
 -cp tests
 -lib utest

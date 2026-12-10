@@ -1,6 +1,7 @@
 # The PC end of RemotePeerTest, for AndroidTestMain run with
 # CB_REMOTE_PEER=10.0.2.2:47100 on an emulator. A native build for the host.
 -cp src
+--macro crossbyte._internal.macro.StdOverrides.use()
 -lib emitter
 -cp tests
 -cp tests/android
