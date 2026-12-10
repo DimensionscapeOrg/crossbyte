@@ -12,15 +12,11 @@ import crossbyte.net.Socket as CBSocket;
 import crossbyte.http.HTTPRequestHandler;
 import crossbyte._internal.http.H2ConnectionHandler;
 import crossbyte._internal.http.H2PrefaceSniffer;
-import crossbyte._internal.http.H3ConnectionHandler;
+#if !crossbyte_no_http3
+import crossbyte._internal.http.H3Listener;
+#end
 import crossbyte._internal.http.HTTP1ResponseWriter;
 import crossbyte._internal.http.HTTPResponseWriter;
-import crossbyte._internal.http.h3.H3ErrorCode;
-import crossbyte._internal.quic.QuicConnection;
-import crossbyte._internal.quic.QuicConnectionConfig;
-import crossbyte._internal.quic.QuicEndpoint;
-import crossbyte._internal.quic.tls.QuicTlsServerConfig;
-import crossbyte._internal.quic.tls.TlsSigner;
 import crossbyte.io.ByteArray;
 import crossbyte.http.HTTPServerConfig;
 import crossbyte.utils.Logger;
@@ -137,6 +133,13 @@ class HTTPServer extends ServerSocket {
 		// metrics of its own.
 		var replica:Bool = __front != null;
 
+		#if !crossbyte_no_http3
+		if (config.http3Enabled && !replica) {
+			// Before the certificates, which it presents too.
+			__makeHttp3();
+		}
+		#end
+
 		if (config.tlsEnabled && !replica) {
 			try {
 				setCertificate(crossbyte.net.Certificate.fromFile(config.tlsCertificatePath), crossbyte.net.Key.fromFile(config.tlsKeyPath));
@@ -175,6 +178,9 @@ class HTTPServer extends ServerSocket {
 				mode = Connect(__config.phpAddress, __config.phpPort);
 			}
 			php = new PHPBridge(mode, docRoot, autoIndex, __config.phpTimeout, __config.phpMaxResponseSize, __config.phpMaxExchanges);
+			if (__http3 != null) {
+				__http3.php = php;
+			}
 		}
 
 		if (replica) {
@@ -216,9 +222,9 @@ class HTTPServer extends ServerSocket {
 			listen(__config.backlog);
 			// The port bound, which for a configured 0 is the one the system chose.
 			#if !nodejs
-			if (config.http3Enabled) {
+			if (__http3 != null) {
 				try {
-					__listenHttp3();
+					__http3.listen(localPort, config.port == 0);
 				} catch (error:Dynamic) {
 					close();
 					throw error;
@@ -236,11 +242,8 @@ class HTTPServer extends ServerSocket {
 	// HTTP/1.1 or HTTP/2, and those whose first bytes have not yet said
 	// which: the count `maxConnections` is held to. On a server spread over
 	// runtimes, every runtime's together.
-	// HTTP/3, when it is enabled: what listens for it, its TLS, and the
-	// connections it serves.
-	@:noCompletion private var __http3:Null<QuicEndpoint> = null;
-	@:noCompletion private var __http3Tls:Null<QuicTlsServerConfig> = null;
-	@:noCompletion private var __activeHttp3:Array<H3ConnectionHandler> = [];
+	// HTTP/3, when it is enabled.
+	@:noCompletion private var __http3:Null<Http3> = null;
 
 	/**
 		The UDP port this server answers HTTP/3 on, or 0 when it does not
@@ -252,125 +255,50 @@ class HTTPServer extends ServerSocket {
 	public var http3Port(get, never):Int;
 
 	@:noCompletion private inline function get_http3Port():Int {
-		return __http3 == null ? 0 : __http3.localPort;
+		return __http3 == null ? 0 : __http3.port;
 	}
 
-	/** Serves HTTP/3 on the UDP port beside this server's TCP one. **/
-	@:noCompletion private function __listenHttp3():Void {
-		__http3Tls.alpn = ["h3"];
-		var endpoint:QuicEndpoint = new QuicEndpoint(new QuicConnectionConfig());
-		endpoint.onConnection = __onHttp3Connection;
-		__http3 = endpoint;
-		#if nodejs
-		var moved:Bool = false;
-		endpoint.onBindFailed = (reason) -> {
-			if (__config.port == 0 && !moved) {
-				moved = true;
-				endpoint.rebind(__config.address);
-				return;
+	#if !crossbyte_no_http3
+	@:noCompletion private function __makeHttp3():Void {
+		__http3 = new H3Listener(__config, __responseHook, __sweepHook);
+		__http3.claim = () -> {
+			if (!__claimConnection()) {
+				Logger.error('Connection refused: concurrency limit ${__maxConnections}');
+				return false;
 			}
-			Logger.error('HTTP Server cannot serve HTTP/3 on ${__config.address}:$localPort: $reason');
-			__closeHttp3();
+			__armReceiveSweep();
+			return true;
 		};
-		#end
-		try {
-			endpoint.listen(localPort, __config.address, __http3Tls);
-		} catch (error:Dynamic) {
-			if (__config.port != 0) {
-				throw error;
-			}
-			// The system chose the TCP port, and its UDP twin is in use.
-			endpoint.listen(0, __config.address, __http3Tls);
-		}
-		__announceHttp3();
+		__http3.release = __releaseConnection;
 	}
-
-	/** Has the server's other responses say where HTTP/3 is, once that is known. **/
-	@:noCompletion private function __announceHttp3():Void {
-		if (__http3 == null || draining) {
-			return;
-		}
-		#if nodejs
-		if (__http3.localPort == 0) {
-			haxe.Timer.delay(__announceHttp3, 5);
-			return;
-		}
-		#end
-		__config.__altSvc = 'h3=":${__http3.localPort}"; ma=86400';
-	}
+	#end
 
 	#if nodejs
 	@:noCompletion override private function __nodeListens():Void {
-		if (__config.http3Enabled && !__closed) {
-			__listenHttp3();
+		if (__http3 != null && !__closed) {
+			__http3.listen(localPort, __config.port == 0);
 		}
 	}
 	#end
 
-	@:noCompletion private function __onHttp3Connection(quic:QuicConnection):Void {
-		if (draining || !__claimConnection()) {
-			if (!draining) {
-				Logger.error('Connection refused: concurrency limit ${__maxConnections}');
-			}
-			quic.close(H3ErrorCode.EXCESSIVE_LOAD, "");
-			return;
-		}
-		var handler:H3ConnectionHandler = new H3ConnectionHandler(quic, __config, php, __responseHook, __sweepHook);
-		__activeHttp3.push(handler);
-		handler.onClosed = () -> {
-			if (__activeHttp3.remove(handler)) {
-				__releaseConnection();
-			}
-			if (__closed && __activeHttp3.length == 0) {
-				__closeHttp3();
-			}
-		};
-		__armReceiveSweep();
-	}
-
-	/** Ends HTTP/3: every connection of it still up, and its port. **/
-	@:noCompletion private function __closeHttp3():Void {
-		var endpoint:Null<QuicEndpoint> = __http3;
-		if (endpoint != null) {
-			__http3 = null;
-			endpoint.close();
-		}
-	}
-
-	/** One identity for HTTP/3's TLS: a certificate with the chain it comes with, and its key. **/
-	@:noCompletion private static function __http3Chain(certificate:crossbyte.net.Certificate):Array<haxe.io.Bytes> {
-		var chain:Array<haxe.io.Bytes> = crossbyte._internal.net.CertificateDer.allOf(@:privateAccess certificate.__source);
-		if (chain.length == 0) {
-			throw new crossbyte.errors.ArgumentError("HTTP/3 needs a certificate read from a file or PEM text.");
-		}
-		return chain;
-	}
-
 	override public function setCertificate(cert:crossbyte.net.Certificate, key:crossbyte.net.Key):Void {
 		super.setCertificate(cert, key);
-		if (__config.http3Enabled) {
-			var chain:Array<haxe.io.Bytes> = __http3Chain(cert);
-			var signer:TlsSigner = new TlsSigner(key);
-			if (__http3Tls == null) {
-				__http3Tls = new QuicTlsServerConfig(chain, signer);
-			} else {
-				__http3Tls.certificateChain = chain;
-				__http3Tls.signer = signer;
-			}
+		if (__http3 != null) {
+			__http3.setCertificate(cert, key);
 		}
 	}
 
 	override public function addSniCertificate(serverNameMatch:String->Bool, cert:crossbyte.net.Certificate, key:crossbyte.net.Key):Void {
 		super.addSniCertificate(serverNameMatch, cert, key);
-		if (__http3Tls != null) {
-			__http3Tls.alternatives.push({match: serverNameMatch, certificateChain: __http3Chain(cert), signer: new TlsSigner(key)});
+		if (__http3 != null) {
+			__http3.addSniCertificate(serverNameMatch, cert, key);
 		}
 	}
 
 	override public function clearSniCertificates():Void {
 		super.clearSniCertificates();
-		if (__http3Tls != null) {
-			__http3Tls.alternatives = [];
+		if (__http3 != null) {
+			__http3.clearSniCertificates();
 		}
 	}
 
@@ -469,11 +397,7 @@ class HTTPServer extends ServerSocket {
 		stopAccepting();
 
 		if (__http3 != null) {
-			__http3.accepting = false;
-			__config.__altSvc = null;
-			for (handler in __activeHttp3.copy()) {
-				handler.beginDrain();
-			}
+			__http3.beginDrain();
 		}
 
 		#if (target.threaded && !js)
@@ -602,10 +526,9 @@ class HTTPServer extends ServerSocket {
 		// Any whose close did not come back through cleanupSocket: what they
 		// held would otherwise stay counted for whatever else shares the
 		// configuration.
-		for (handler in __activeHttp3.copy()) {
-			handler.close();
+		if (__http3 != null) {
+			__http3.close();
 		}
-		__closeHttp3();
 
 		for (handler in __active) {
 			handler.__releaseBodyMemory();
@@ -647,13 +570,8 @@ class HTTPServer extends ServerSocket {
 	override function close() {
 		super.close();
 		if (__http3 != null) {
-			// Its connections run on, as the others do; its port goes with
-			// the last of them.
-			__http3.accepting = false;
-			__config.__altSvc = null;
-			if (__activeHttp3.length == 0) {
-				__closeHttp3();
-			}
+			// Its connections run on, as the others do.
+			__http3.stop();
 		}
 		if (php != null) {
 			try {
@@ -1028,8 +946,8 @@ class HTTPServer extends ServerSocket {
 		for (handler in http2) {
 			handler.checkDeadline(now);
 		}
-		for (handler in __activeHttp3.copy()) {
-			handler.checkDeadline(now);
+		if (__http3 != null) {
+			__http3.checkDeadlines(now);
 		}
 	}
 	private function cleanupSocket(sock:CBSocket):Void {
@@ -1135,8 +1053,8 @@ class HTTPServer extends ServerSocket {
 				peak = pending;
 			}
 		}
-		for (handler in __activeHttp3) {
-			var pending:Int = handler.heldBytes;
+		if (__http3 != null) {
+			var pending:Int = __http3.mostHeld();
 			if (pending > peak) {
 				peak = pending;
 			}
@@ -1169,8 +1087,8 @@ class HTTPServer extends ServerSocket {
 		for (handler in __activeHttp2) {
 			total += handler.heldBytes;
 		}
-		for (handler in __activeHttp3) {
-			total += handler.heldBytes;
+		if (__http3 != null) {
+			total += __http3.totalHeld();
 		}
 		#if (target.threaded && !js)
 		if (__spread != null) {
@@ -1212,4 +1130,7 @@ class HTTPServer extends ServerSocket {
 		counter.inc();
 	}
 }
+
+/** The HTTP/3 half of a server; nothing at all in a build without it. **/
+private typedef Http3 = #if crossbyte_no_http3 Dynamic #else H3Listener #end;
 #end

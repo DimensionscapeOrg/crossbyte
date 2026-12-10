@@ -266,6 +266,31 @@ final class CrossByte extends EventDispatcher {
 		return instance;
 	}
 
+	#if (target.threaded && !js)
+	/**
+		A `POLL` child runtime for something of the library's own to run on,
+		which may be made from any thread: one of `URLLoader`'s, say.
+
+		`make`'s thread goes through `haxe.EntryPoint`, which the program
+		waits for and which, on the jvm, the first thread to touch it is
+		taken for the main one. This one is neither waited for nor needs
+		that. It exits with the primordial runtime, as `make`'s do.
+	**/
+	@:noCompletion public static function __makeService(configure:CrossByte->Void):CrossByte {
+		if (__primordial == null) {
+			throw new IllegalOperationError("A CrossByte application must be running.");
+		}
+		var instance:CrossByte = new CrossByte(false, POLL, false, HEAP);
+		configure(instance);
+		if (instance.__getRunning()) {
+			Thread.create(instance.__runEventLoop);
+		} else {
+			instance.__finalizeExit();
+		}
+		return instance;
+	}
+	#end
+
 	/**
 	 * Returns the CrossByte runtime associated with the current thread.
 	 *

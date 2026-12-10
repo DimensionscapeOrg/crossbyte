@@ -76,11 +76,11 @@ class URLRequest {
 	/**
 		The HTTP version to speak. `HTTP_1_1` unless set.
 
-		HTTP/1.1 and HTTP/1.0 are CrossByte's own client. HTTP/2 is the
-		bundled `HTTP2Backend`, registered on first use unless
-		`HTTPBackendRegistry.autoRegisterBundled` is turned off, and it speaks
-		HTTP/2 or fails rather than falling back to HTTP/1.1. HTTP/3 needs an
-		`HTTPBackend` registered with `HTTPBackendRegistry`: none ships.
+		HTTP/1.1 and HTTP/1.0 are CrossByte's own client. HTTP/2 and HTTP/3
+		are the bundled `HTTP2Backend` and `HTTP3Backend`, registered on first
+		use unless `HTTPBackendRegistry.autoRegisterBundled` is turned off.
+		Each speaks its version or fails rather than falling back to
+		HTTP/1.1. HTTP/3 loads `https` URLs, natively and on the jvm.
 
 		On Node a request for anything but HTTP/1.1 is refused with an
 		`IO_ERROR`, since Node's http client speaks no other. In a browser the

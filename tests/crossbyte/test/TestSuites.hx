@@ -119,6 +119,7 @@ class TestSuites {
 		// so it sits with the client rather than in PortableSuite. On eval
 		// too, since a reset there is an error a catch can see.
 		runner.addCase(new crossbyte.http.HTTP2BackendTest());
+		runner.addCase(new crossbyte.http.HTTP3BackendTest());
 		#end
 
 		#if cpp

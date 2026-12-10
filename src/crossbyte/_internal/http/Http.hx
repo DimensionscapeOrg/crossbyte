@@ -660,7 +660,7 @@ class Http {
 		// library, and the message says it is one line away rather than
 		// reading as "unsupported".
 		return version
-			+ " has no registered HTTPBackend. HTTP/2 ships with CrossByte and registers itself on demand; "
+			+ " has no registered HTTPBackend. HTTP/2 ships with CrossByte, and HTTP/3 natively and on the jvm, and each registers itself on demand; "
 			+ "if that was disabled, call HTTPBackendRegistry.register(new HTTP2Backend()).";
 	}
 

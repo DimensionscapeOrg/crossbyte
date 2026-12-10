@@ -561,7 +561,7 @@ class HTTPServerH3Test extends utest.Test {
 		rig.run(() -> rig.wait(() -> rig.session.connection != null, 5, () -> {
 			var streams:Array<QuicStream> = unread(rig);
 			rig.idle(0.6, () -> @:privateAccess {
-				var handler = rig.server.__activeHttp3[0];
+				var handler = rig.server.__http3.__connections[0];
 				Assert.equals(6, handler.__open.length);
 				var now:Float = haxe.Timer.stamp();
 				// Two of them go on as the deadline nears.
@@ -652,10 +652,6 @@ class HTTPServerH3Test extends utest.Test {
 		var config:HTTPServerConfig = new HTTPServerConfig("127.0.0.1", 0);
 		config.http3Enabled = true;
 		Assert.raises(() -> config.validate(), crossbyte.errors.ArgumentError);
-	}
-	#else
-	public function testAPageServesNothing():Void {
-		Assert.pass();
 	}
 	#end
 }
@@ -770,7 +766,7 @@ private class H3Rig {
 		try {
 			server.close();
 		} catch (_:Dynamic) {}
-		@:privateAccess server.__closeHttp3();
+		@:privateAccess server.__http3.close();
 		client.close();
 		__async.done();
 	}

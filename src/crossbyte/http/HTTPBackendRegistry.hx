@@ -58,28 +58,31 @@ class HTTPBackendRegistry {
 	}
 
 	/**
-	 * Whether an unresolved HTTP/2 request may fall back to the bundled
-	 * backend.
+	 * Whether an unresolved HTTP/2 or HTTP/3 request may fall back to the
+	 * bundled backend for it.
 	 *
 	 * On by default, because a program that asked for HTTP/2 and got told to
 	 * register a class shipped in the same library has been given a chore, not
 	 * a choice. Set it to `false` before the first request to guarantee that
 	 * only backends you registered are ever used.
 	 *
-	 * The cost is that `crossbyte.http.HTTP2Backend`, and the framing layer
-	 * behind it, is reachable from here, so it links into any build that
-	 * makes HTTP requests at all rather than only into ones that ask for
-	 * HTTP/2. Measured at roughly 170 KB on a 4 MB native binary.
+	 * The cost is that `crossbyte.http.HTTP2Backend` and `HTTP3Backend`, and
+	 * the protocols behind them, are reachable from here, so they link into
+	 * any build that makes HTTP requests at all rather than only into ones
+	 * that ask for them. Measured at roughly 170 KB for HTTP/2 on a 4 MB
+	 * native binary.
 	 *
 	 * Setting this to `false` stops the registration but not the linkage: the
 	 * reference still exists, so the code is still reachable. Compile with
-	 * `-D crossbyte_no_http2` to remove the reference entirely and let dead
-	 * code elimination take the subsystem with it. Explicit registration keeps
-	 * working either way, because the reference is then the caller's own.
+	 * `-D crossbyte_no_http2` or `-D crossbyte_no_http3` to remove the
+	 * reference entirely and let dead code elimination take the subsystem
+	 * with it. Explicit registration keeps working either way, because the
+	 * reference is then the caller's own.
 	 */
 	public static var autoRegisterBundled:Bool = true;
 
-	private static var __bundledRegistered:Bool = false;
+	// The versions whose bundled backend has been registered.
+	private static var __bundled:Array<HTTPVersion> = [];
 
 	public static function resolve(version:HTTPVersion):Null<HTTPBackend> {
 		var found:Null<HTTPBackend> = __search(version);
@@ -95,9 +98,9 @@ class HTTPBackendRegistry {
 	}
 
 	/**
-	 * Registers the bundled HTTP/2 backend, once, if that is what was asked
-	 * for. Returns whether it has been registered (by this call or by any
-	 * other), so the caller searches again.
+	 * Registers the bundled backend for `version`, once, if there is one.
+	 * Returns whether it has been registered (by this call or by any other),
+	 * so the caller searches again.
 	 *
 	 * Registered rather than returned directly so an explicitly registered
 	 * backend still wins: `__search` walks newest first, so anything the
@@ -109,21 +112,36 @@ class HTTPBackendRegistry {
 	 * this caller's search ran before it.
 	 */
 	private static function __registerBundled(version:HTTPVersion):Bool {
-		#if (!js && !crossbyte_no_http2)
-		if (!autoRegisterBundled || version != HTTPVersion.HTTP_2) {
+		#if !js
+		if (!autoRegisterBundled || __bundledFor(version) == null) {
 			return false;
 		}
 
 		__acquire();
-		if (!__bundledRegistered) {
-			__bundledRegistered = true;
-			__add(new HTTP2Backend());
+		if (__bundled.indexOf(version) < 0) {
+			__bundled.push(version);
+			__add(__bundledFor(version));
 		}
 		__release();
 		return true;
 		#else
 		return false;
 		#end
+	}
+
+	/** A bundled backend for `version`, or null when there is none here. **/
+	private static function __bundledFor(version:HTTPVersion):Null<HTTPBackend> {
+		#if (!js && !crossbyte_no_http2)
+		if (version == HTTPVersion.HTTP_2) {
+			return new HTTP2Backend();
+		}
+		#end
+		#if (!js && !crossbyte_no_http3)
+		if (version == HTTPVersion.HTTP_3 && HTTP3Backend.isSupported) {
+			return new HTTP3Backend();
+		}
+		#end
+		return null;
 	}
 
 	private static function __search(version:HTTPVersion):Null<HTTPBackend> {
@@ -153,7 +171,7 @@ class HTTPBackendRegistry {
 		// Cleared too, or a test that empties the registry would find the
 		// bundled backend permanently absent rather than re-registered on
 		// demand like it is in a fresh process.
-		__bundledRegistered = false;
+		__bundled = [];
 		__release();
 	}
 

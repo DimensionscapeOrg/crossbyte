@@ -102,9 +102,14 @@ class HttpTest extends utest.Test {
 	public function testVersionWithNoBackendAnywhereIsRejected():Void {
 		HTTPBackendRegistry.clear();
 
-		// HTTP/3 is QUIC and nothing here implements it, so it fails at
-		// construction. HTTP/2 does not: see the next case.
-		Assert.raises(() -> new Http("http://example.com/", "GET", null, null, null, null, HttpVersion.HTTP_3), NotImplementedException);
+		// HTTP/3 is QUIC, whose cryptography some targets lack: there it fails
+		// at construction, and elsewhere it has a backend, as HTTP/2 has.
+		if (crossbyte.http.HTTP3Backend.isSupported) {
+			Assert.notNull(new Http("https://example.com/", "GET", null, null, null, null, HttpVersion.HTTP_3));
+		} else {
+			Assert.raises(() -> new Http("https://example.com/", "GET", null, null, null, null, HttpVersion.HTTP_3), NotImplementedException);
+		}
+		Assert.raises(() -> new Http("http://example.com/", "GET", null, null, null, null, cast "HTTP/4"), NotImplementedException);
 
 		HTTPBackendRegistry.clear();
 	}

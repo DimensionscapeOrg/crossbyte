@@ -728,7 +728,8 @@ class HTTPServerConfig {
 		HTTP/3 connection or one of its requests. On a server spread over
 		`runtimes`, HTTP/3 connections are all served on the server's own.
 
-		Available natively, on the jvm and on Node.
+		Available natively, on the jvm and on Node, but not in a build with
+		`-D crossbyte_no_http3`, which leaves HTTP/3 out.
 	**/
 	public var http3Enabled:Bool = false;
 
@@ -1062,9 +1063,13 @@ class HTTPServerConfig {
 			if (!tlsEnabled) {
 				throw new ArgumentError("http3Enabled needs TLS: HTTP/3 is always encrypted. Set tlsCertificatePath and tlsKeyPath.");
 			}
+			#if crossbyte_no_http3
+			throw new ArgumentError("http3Enabled needs HTTP/3, which this build leaves out: it was compiled with -D crossbyte_no_http3.");
+			#else
 			if (!crossbyte._internal.quic.QuicCrypto.isSupported) {
 				throw new ArgumentError("http3Enabled needs a target with HTTP/3: native, the jvm or Node.");
 			}
+			#end
 		}
 	}
 }
