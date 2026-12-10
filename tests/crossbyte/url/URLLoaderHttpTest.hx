@@ -538,9 +538,10 @@ Content-Length: ${body.length}
 		// Loads share a pool of threads. A thread of its own for every load
 		// would make a hundred loads a second a hundred thread starts, and on
 		// the jvm each thread's selector, never closed, would leave two sockets
-		// open per load. A backend of the test's own, on HTTP/3, which nothing
-		// else serves, says which thread each load ran on.
+		// open per load. A backend of the test's own, on HTTP/3, ahead of
+		// the bundled one, says which loads ran on the runtime's thread.
 		var backend = new ThreadRecordingBackend();
+		var started:Int = crossbyte._internal.http.LoadPool.threadsStarted();
 		HTTPBackendRegistry.register(backend);
 		var loader = new URLLoader();
 		var completed:Int = 0;
@@ -566,9 +567,10 @@ Content-Length: ${body.length}
 		// lookup at its start) would stop every socket and timer.
 		Assert.equals(0, backend.onRuntime(), "a load ran on the runtime's thread");
 		// One thread, or two when the next load is queued in the moment
-		// before the thread that finished the last one is waiting again.
-		var threads:Int = backend.distinctThreads();
-		Assert.isTrue(threads <= 2, '12 loads, one after another, ran on $threads threads');
+		// before the thread that finished the last one is waiting again; or
+		// none, those of an earlier case's loads still waiting for more.
+		var threads:Int = crossbyte._internal.http.LoadPool.threadsStarted() - started;
+		Assert.isTrue(threads <= 2, '12 loads, one after another, started $threads threads');
 	}
 
 	// Only where the loader's worker is a thread: elsewhere it runs the load
@@ -997,10 +999,9 @@ Content-Length: ${body.length}
 }
 
 #if target.threaded
-/** Answers every HTTP/3 request at once, noting the thread each came on. */
+/** Answers every HTTP/3 request at once, noting those that came on a runtime's thread. */
 private class ThreadRecordingBackend implements HTTPBackend {
 	private final __lock:Mutex = new Mutex();
-	private final __threads:Array<Thread> = [];
 	private var __onRuntime:Int = 0;
 
 	public function new() {}
@@ -1010,10 +1011,8 @@ private class ThreadRecordingBackend implements HTTPBackend {
 	}
 
 	public function load(context:HTTPRequestContext):Void {
-		var thread:Thread = Thread.current();
 		var runtime:Null<CrossByte> = CrossByte.__currentOrNull();
 		__lock.acquire();
-		__threads.push(thread);
 		if (runtime != null) {
 			__onRuntime++;
 		}
@@ -1029,25 +1028,6 @@ private class ThreadRecordingBackend implements HTTPBackend {
 		var count:Int = __onRuntime;
 		__lock.release();
 		return count;
-	}
-
-	public function distinctThreads():Int {
-		__lock.acquire();
-		var distinct:Array<Thread> = [];
-		for (thread in __threads) {
-			var seen:Bool = false;
-			for (other in distinct) {
-				if (other == thread) {
-					seen = true;
-					break;
-				}
-			}
-			if (!seen) {
-				distinct.push(thread);
-			}
-		}
-		__lock.release();
-		return distinct.length;
 	}
 }
 #end
