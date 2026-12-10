@@ -447,20 +447,19 @@ class TaskPoolTest extends utest.Test {
 	public function testCancelAfterStartFails():Void {
 		#if target.threaded
 		var pool = makePool(1);
-		var started = false;
+		var started = new sys.thread.Lock();
+		var gate = new sys.thread.Lock();
 		var task = pool.submit(() -> {
-			started = true;
-			crossbyte.sys.System.sleep(0.1);
+			started.release();
+			gate.wait();
 		});
 
-		while (!started) {
-			crossbyte.sys.System.sleep(0.005);
-		}
-
+		Assert.isTrue(started.wait(30), "the task never started");
 		Assert.isFalse(task.cancel());
 		Assert.notEquals(TaskState.CANCELLED, task.state);
 		Assert.isFalse(task.isCancelled);
 
+		gate.release();
 		pool.shutdownNow();
 		#else
 		var pool = makePool(1);
@@ -560,21 +559,22 @@ class TaskPoolTest extends utest.Test {
 
 	public function testShutdownNowCancelsQueuedTasks():Void {
 		#if target.threaded
+		// Held until it is let go, rather than for a tenth of a second this
+		// thread had to look within: where a busy machine kept it from that
+		// (on eval, whose waiting threads hold the others up), it would look
+		// for ever.
 		var pool = makePool(1);
-		var running = false;
+		var started = new sys.thread.Lock();
+		var gate = new sys.thread.Lock();
 
 		var first = pool.submit(() -> {
-			running = true;
-			crossbyte.sys.System.sleep(0.1);
-			running = false;
+			started.release();
+			gate.wait();
 		});
 		var second = pool.submit(() -> {});
 		var third = pool.submit(() -> {});
 
-		while (!running) {
-			crossbyte.sys.System.sleep(0.005);
-		}
-
+		Assert.isTrue(started.wait(30), "the first task never started");
 		pool.shutdownNow();
 
 		Assert.isTrue(second.isCancelled);
@@ -584,6 +584,7 @@ class TaskPoolTest extends utest.Test {
 		second.onCancel(() -> secondCanceled = true);
 		Assert.isTrue(secondCanceled);
 
+		gate.release();
 		first.await();
 		#else
 		Assert.pass();
