@@ -105,6 +105,28 @@ Profiler.start(simulation, "simulation");
 
 Everything else on a `Profiler` belongs to the thread of the runtime it profiles; `post` gets you there.
 
+## Asking an agent
+
+The endpoint is an [MCP](https://modelcontextprotocol.io) server as well, at `/mcp` under its path, so an agent can
+read the profiler for itself. For Claude Code:
+
+```sh
+claude mcp add --transport http profiler http://127.0.0.1:8080/profiler/mcp
+```
+
+Then ask it why the server stuttered. It has four tools, which only read:
+
+| Tool | What it answers |
+| --- | --- |
+| `list_runtimes` | which runtimes are profiled, and whether each is keeping up or stuck |
+| `slow_ticks` | the slowest ticks, and what took the time in each |
+| `get_tick` | everything recorded of one tick |
+| `hotspots` | what the time goes on overall |
+
+A web page open on the same machine cannot use it: a request from a page anywhere but `localhost` is refused. A slow
+HTTP request's name has part of its path in it, which its client chose, so an agent is told to take those names as
+data and nothing more.
+
 ## In production
 
 `publish` feeds the totals to [`Metrics`](../README.md), for a dashboard or an alert: `runtime_tick_seconds`, a

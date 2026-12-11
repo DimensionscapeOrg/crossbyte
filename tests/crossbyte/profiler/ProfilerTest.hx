@@ -4,6 +4,9 @@ import crossbyte.core.CrossByte;
 import crossbyte.errors.ArgumentError;
 import crossbyte.events.TickEvent;
 import crossbyte.metrics.Metrics;
+#if !(js && !nodejs)
+import crossbyte.profiler._internal.ProfilerTools;
+#end
 import crossbyte.rpc.LinkedConnection;
 import crossbyte.rpc.RPCCommands;
 import crossbyte.rpc.RPCHandler;
@@ -321,6 +324,108 @@ class ProfilerTest extends utest.Test {
 		var held:String = page.substring(from, page.indexOf("</script>", from));
 		Assert.equals(2, frames(held).length);
 	}
+
+	#if !(js && !nodejs)
+	/** A zone's own time, which the zones inside it are no part of. **/
+	public function testHotspotsTellAZonesOwnTimeFromItsZones():Void {
+		var profiler:Profiler = Profiler.start(runtime, "hotspots");
+		var hostile:ProfilerZone = new ProfilerZone("a\nb <c>");
+		onTick(() -> {
+			OUTER.begin();
+			spin(0.002);
+			for (_ in 0...2) {
+				INNER.begin();
+				spin(0.003);
+				hostile.begin();
+				spin(0.001);
+				hostile.end();
+				INNER.end();
+			}
+			OUTER.end();
+		});
+		ticks(3);
+
+		var found:Dynamic = asked("hotspots", {runtime: "hotspots"});
+		var zones:Array<Dynamic> = found.zones;
+		var of = (name:String) -> {
+			for (zone in zones) {
+				if (zone.zone == name) {
+					return zone;
+				}
+			}
+			return null;
+		};
+		Assert.equals(2, found.ticksLookedAt);
+		var outer:Dynamic = of("test.outer");
+		var inner:Dynamic = of("test.inner");
+		var deepest:Dynamic = of("a?b ?c?");
+		var part:Dynamic = of("Tick listeners");
+		Assert.same([2, 4, 4], [outer.calls, inner.calls, deepest.calls]);
+		// Each one's own is its whole less those directly inside it.
+		Assert.isTrue(near(outer.selfMs, outer.totalMs - inner.totalMs), 'outer: ${Json.stringify(outer)}, inner: ${Json.stringify(inner)}');
+		Assert.isTrue(near(inner.selfMs, inner.totalMs - deepest.totalMs), 'inner: ${Json.stringify(inner)}, deepest: ${Json.stringify(deepest)}');
+		Assert.isTrue(near(deepest.selfMs, deepest.totalMs), Json.stringify(deepest));
+		Assert.isTrue(near(part.selfMs, part.totalMs - outer.totalMs), Json.stringify(part));
+		Assert.isTrue(part.part);
+	}
+
+	public function testTheSlowestTicksComeFirst():Void {
+		var profiler:Profiler = Profiler.start(runtime, "slowest");
+		var ran:Int = 0;
+		onTick(() -> {
+			OUTER.begin();
+			spin(++ran == 3 ? 0.12 : 0.002);
+			OUTER.end();
+		});
+		ticks(6);
+
+		var found:Dynamic = asked("slow_ticks", {runtime: "slowest", limit: 2});
+		Assert.equals(2, found.slowest.length);
+		Assert.equals(2, found.slowest[0].tick);
+		Assert.isTrue(found.slowest[0].workMs >= 119);
+		Assert.equals("test.outer", found.slowest[0].longestZones[0].zone);
+
+		var tick:Dynamic = asked("get_tick", {runtime: "slowest", tick: 2});
+		// In the order they ran, the outer of two first.
+		var zones:Array<Dynamic> = tick.zones;
+		var order:Array<String> = [for (zone in zones) if (zone.zone == "Tick listeners" || zone.zone == "test.outer") zone.zone + " " + zone.depth];
+		Assert.same(["Tick listeners 0", "test.outer 1"], order);
+		Assert.isTrue(tick.phasesMs.tick >= 119);
+	}
+
+	public function testAToolSaysWhatItWasAskedWrong():Void {
+		Profiler.start(runtime, "wrong");
+		ticks(2);
+		Assert.isTrue(refused("get_tick", {runtime: "wrong", tick: 900}).indexOf("It keeps 0 to 0.") > 0);
+		Assert.isTrue(refused("get_tick", {runtime: "wrong"}).indexOf("Which tick?") == 0);
+		Assert.isTrue(refused("slow_ticks", {runtime: "nobody"}).indexOf('"wrong"') > 0);
+		Assert.isFalse(ProfilerTools.call("stop", {}, (_, _) -> Assert.fail("it was called")));
+	}
+
+	private static function asked(tool:String, args:Dynamic):Dynamic {
+		var answer:Dynamic = null;
+		ProfilerTools.call(tool, args, (found, failed) -> {
+			Assert.isFalse(failed, Std.string(found));
+			// As it is sent.
+			answer = failed ? {} : Json.parse(Json.stringify(found));
+		});
+		return answer;
+	}
+
+	private static function refused(tool:String, args:Dynamic):String {
+		var answer:String = "";
+		ProfilerTools.call(tool, args, (found, failed) -> {
+			Assert.isTrue(failed, "it was not refused");
+			answer = found;
+		});
+		return answer;
+	}
+
+	// Times are rounded to the microsecond, each zone's by itself.
+	private static function near(a:Float, b:Float):Bool {
+		return Math.abs(a - b) < 0.05;
+	}
+	#end
 
 	private function onTick(body:Void->Void):Void {
 		runtime.addEventListener(TickEvent.TICK, (_:TickEvent) -> body());

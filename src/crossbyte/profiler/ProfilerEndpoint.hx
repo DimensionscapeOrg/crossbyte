@@ -4,6 +4,7 @@ package crossbyte.profiler;
 #if !(js && !nodejs)
 import crossbyte.errors.ArgumentError;
 import crossbyte.http.HTTPRequestHandler;
+import crossbyte.profiler._internal.ProfilerMCP;
 import crossbyte.profiler._internal.ProfilerViewer;
 
 /**
@@ -26,6 +27,9 @@ import crossbyte.profiler._internal.ProfilerViewer;
  * everything else passes through. A page being looked at asks for new ticks
  * four times a second, which the profiled runtime answers between its other
  * work.
+ *
+ * An agent can ask it too: `/mcp` under the path is an MCP server, whose
+ * tools say which ticks were slow and where the time goes. They only read.
  *
  * **Exposure.** The endpoint is unauthenticated, and says how the program
  * spends its time, so anyone who can reach the port can read it. Bind the
@@ -60,6 +64,10 @@ class ProfilerEndpoint {
 			var asked:String = handler.requestPath;
 			if (asked != base && !StringTools.startsWith(asked, base + "/")) {
 				next();
+				return;
+			}
+			if (asked == base + "/mcp") {
+				ProfilerMCP.handle(handler);
 				return;
 			}
 			if (handler.method != "GET" && handler.method != "HEAD") {

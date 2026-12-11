@@ -18,6 +18,8 @@ All notable changes to CrossByte will be documented in this file.
   `HTTPServer`; `ProfilerReport` saves it as one file that opens anywhere;
   `Profiler.onSlowTick` says when to; and `Profiler.publish` feeds the
   totals to `Metrics`. See docs/profiling.md.
+- `ProfilerEndpoint` is an MCP server too, at `/profiler/mcp`, so an agent
+  can ask which ticks were slow and where the time goes.
 
 #### HTTP
 

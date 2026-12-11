@@ -603,28 +603,43 @@ final class Profiler {
 			out.add("]");
 		}
 		out.add('],"counters":["Timers","Posted","Socket events","RPC calls","HTTP requests"],"names":');
-		__acquire();
-		var names:Array<String> = __names == null ? [] : __names.copy();
-		__release();
-		out.add(haxe.Json.stringify(names));
+		out.add(haxe.Json.stringify(__allNames()));
 		out.add("}}\n");
 
-		// Those that have ended, oldest first: a tick's length is only known
-		// once the next begins, so there is usually one still being recorded.
-		var last:Float = __tick == null ? __next : __next - 1;
-		var first:Float = Math.max(0.0, __next - capacity);
-		if (after + 1 > first) {
-			first = after + 1;
-		}
-		var index:Float = first;
-		while (index < last) {
+		for (tick in __kept()) {
+			if (tick.index <= after) {
+				continue;
+			}
 			if (limit > 0 && out.length > limit) {
 				break;
 			}
-			__write(out, __ticks[Std.int(index % capacity)]);
-			index++;
+			__write(out, tick);
 		}
 		return out.toString();
+	}
+
+	/**
+	 * The ticks kept that have ended, oldest first: a tick's length is only
+	 * known once the next begins, so there is usually one still being
+	 * recorded. They are the profiler's own, and will be written over.
+	 */
+	@:noCompletion public function __kept():Array<ProfilerTick> {
+		var last:Float = __tick == null ? __next : __next - 1;
+		var index:Float = Math.max(0.0, __next - capacity);
+		var kept:Array<ProfilerTick> = [];
+		while (index < last) {
+			kept.push(__ticks[Std.int(index % capacity)]);
+			index++;
+		}
+		return kept;
+	}
+
+	/** Every zone's name, the one numbered 1 first. From any thread. **/
+	@:noCompletion public static function __allNames():Array<String> {
+		__acquire();
+		var names:Array<String> = __names == null ? [] : __names.copy();
+		__release();
+		return names;
 	}
 
 	@:noCompletion private function __write(out:StringBuf, tick:ProfilerTick):Void {
@@ -768,7 +783,7 @@ final class Profiler {
 
 /** One tick: how long each part of it took, and the zones inside it. **/
 @:noCompletion @:dox(hide)
-private class ProfilerTick {
+class ProfilerTick {
 	/** A zone's place in `events`: name, depth, start and length, the last two in microseconds. **/
 	public static inline final STRIDE:Int = 4;
 
