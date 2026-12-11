@@ -79,6 +79,9 @@ class TimerWheel implements ITimerScheduler {
 	public var time(get, never):Float;
 	public final startTime:Float = HxTimer.stamp();
 	public var onError:Dynamic->Void = null;
+
+	/** See ITimerScheduler.profiler. **/
+	public var profiler:Null<crossbyte.profiler.Profiler> = null;
 	public var cutShort(get, never):Bool;
 
 	// Each a list fired from its head and armed onto its tail, so a tick's
@@ -450,6 +453,8 @@ class TimerWheel implements ITimerScheduler {
 			var failure:Dynamic = null;
 			node.firing = true;
 			node.rearmed = false;
+			var timing:Null<crossbyte.profiler.Profiler> = profiler;
+			var mark:Int = timing == null ? 0 : timing.__enter(crossbyte.profiler.Profiler.COUNT_TIMER);
 			try {
 				// A Void->Void one directly; see TimerNode.voidCallback.
 				var direct:Void->Void = node.voidCallback;
@@ -471,6 +476,9 @@ class TimerWheel implements ITimerScheduler {
 			} catch (error:Dynamic) {
 				failed = true;
 				failure = error;
+			}
+			if (timing != null && timing.__left(mark)) {
+				timing.__record("Timer");
 			}
 			__fired++;
 			node.firing = false;

@@ -332,6 +332,8 @@ class PortableSuite {
 		// Loop lag and overruns as the JavaScript loop takes its turns, and
 		// the post queue's depth.
 		runner.addCase(new crossbyte.core.RuntimeHealthTest());
+		// Where a tick's time goes, recorded.
+		runner.addCase(new crossbyte.profiler.ProfilerTest());
 		// Listener lists changed in place outside a dispatch, and left alone
 		// while one walks them: every JavaScript component dispatches.
 		runner.addCase(new crossbyte.events.EventDispatcherTest());

@@ -83,6 +83,8 @@ class Aedifex {
 		.task("sample-udp-cpp", "haxe", ["cpp.hxml"], "samples/udp", "Build the UDP sample.")
 		.task("sample-rudp-check", "haxe", ["check.hxml"], "samples/rudp", "Type-check the reliable datagram sample.")
 		.task("sample-rudp-cpp", "haxe", ["cpp.hxml"], "samples/rudp", "Build the reliable datagram sample.")
+		.task("sample-profiler-check", "haxe", ["check.hxml"], "samples/profiler", "Type-check the profiler sample.")
+		.task("sample-profiler-cpp", "haxe", ["cpp.hxml"], "samples/profiler", "Build the profiler sample.")
 		.task("sample-web-server-check", "haxe", ["check.hxml"], "samples/web-server", "Type-check the web server sample.")
 		.task("sample-web-server-cpp", "haxe", ["cpp.hxml"], "samples/web-server", "Build the web server sample.")
 		.task("sample-http2-check", "haxe", ["check.hxml"], "samples/http2", "Type-check the HTTP/2 sample.")

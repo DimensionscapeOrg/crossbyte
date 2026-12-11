@@ -1,0 +1,8 @@
+--cwd ../..
+-cp src
+--macro crossbyte._internal.macro.StdOverrides.use()
+-lib emitter
+-cp samples/profiler
+-main ProfilerSample
+--cpp export/sample-profiler-check
+-D no-compilation

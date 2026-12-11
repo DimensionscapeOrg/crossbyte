@@ -20,7 +20,7 @@ import crossbyte.core.TimerStrategy;
  * of zero or less, with an `ArgumentError`; a negative delay counts as zero,
  * and an infinite one never fires, its timer held until cleared.
  */
-@:forward(startTime, onError)
+@:forward(startTime, onError, profiler)
 abstract TimerScheduler(ITimerScheduler) from ITimerScheduler to ITimerScheduler {
 	/**
 	 * The number of active timers currently managed by the scheduler.

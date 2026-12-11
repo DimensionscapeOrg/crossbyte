@@ -454,6 +454,7 @@ game server with bots that checks itself.
 - [Databases](docs/data.md)
 - [Targets](docs/targets.md)
 - [Performance: what CrossByte costs, measured](docs/performance.md)
+- [Profiling a runtime](docs/profiling.md)
 - [Testing, benchmarks and load tests](docs/testing.md)
 - [Contributing](CONTRIBUTING.md) and [releasing](RELEASING.md)
 - [Changelog](CHANGELOG.md)

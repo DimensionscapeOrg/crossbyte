@@ -34,6 +34,9 @@ class TimerHeap implements ITimerScheduler {
 	public final startTime:Float = HxTimer.stamp();
 	public var onError:Dynamic->Void = null;
 
+	/** See ITimerScheduler.profiler. **/
+	public var profiler:Null<crossbyte.profiler.Profiler> = null;
+
 	private final queue:TimerQueue = new TimerQueue();
 
 	// The live timers by handle, and the next handle to give; see TimerHandle.
@@ -338,6 +341,8 @@ class TimerHeap implements ITimerScheduler {
 				var failure:Dynamic = null;
 				node.firing = true;
 				node.rearmed = false;
+				var timing:Null<crossbyte.profiler.Profiler> = profiler;
+				var mark:Int = timing == null ? 0 : timing.__enter(crossbyte.profiler.Profiler.COUNT_TIMER);
 
 				#if timer_burst_catchup
 				var fires:Int = 1;
@@ -364,6 +369,9 @@ class TimerHeap implements ITimerScheduler {
 						break;
 					}
 				}
+				if (timing != null && timing.__left(mark)) {
+					timing.__record("Timer");
+				}
 				node.firing = false;
 
 				if (node.handle == TimerHandle.INVALID) {
@@ -383,6 +391,9 @@ class TimerHeap implements ITimerScheduler {
 				} catch (error:Dynamic) {
 					failed = true;
 					failure = error;
+				}
+				if (timing != null && timing.__left(mark)) {
+					timing.__record("Timer");
 				}
 				fired++;
 				node.firing = false;

@@ -387,6 +387,7 @@ class RPCHandlerMacro {
 		}
 
 		newFields.push(makeDispatcher(methods, entries, usePerfectHash, tag, inheritedDispatch != null));
+		newFields.push(methodNameField(entries));
 		// What a hello says this handler answers: each method by its own op,
 		// as a commands class calls it, `ping` aside.
 		newFields.push(RPCCommandMacro.fingerprintField([for (method in methods) if (method.name != "ping") method.op]));
@@ -454,6 +455,23 @@ class RPCHandlerMacro {
 				pos: pos
 			}
 		];
+	}
+
+	/** `__rpc_methodName`: what the profiler calls each op. **/
+	static function methodNameField(entries:Array<DispatchEntry>):Field {
+		final pos = Context.currentPos();
+		final cases:Array<Case> = [for (entry in entries) {values: [macro $v{entry.op}], expr: macro $v{entry.method.name}}];
+		return {
+			name: "__rpc_methodName",
+			access: [APublic, AOverride],
+			meta: [{name: ":noCompletion", params: [], pos: pos}],
+			kind: FFun({
+				args: [{name: "op", type: macro :Int}],
+				ret: macro :String,
+				expr: {expr: EReturn({expr: ESwitch(macro op, cases, macro super.__rpc_methodName(op)), pos: pos}), pos: pos}
+			}),
+			pos: pos
+		};
 	}
 
 	static function makeIntArray(name:String, data:Array<Int>):Field {

@@ -15,6 +15,7 @@ worked; CI builds every sample and runs those.
 | [`rudp`](rudp/README.md) | a reliable UDP session admitted on a ticket, and a message echoed over it |
 | [`rpc-greeter`](rpc-greeter/README.md) | a contract-driven RPC pair: one-way calls, typed responses, a structure with an enum and compact numbers |
 | [`arena`](arena/README.md) | an authoritative game server and sixteen bots built from the game-server primitives, checking every snapshot |
+| [`profiler`](profiler/README.md) | a runtime's ticks shown in a browser as they happen, and saved as a page |
 | [`localconnection`](localconnection/README.md) | `LocalConnection`, the low-level local named-pipe transport |
 | [`sharedchannel`](sharedchannel/README.md) | `SharedChannel`, local message passing between processes |
 | [`sharedobject`](sharedobject/README.md) | `SharedObject`, shared memory between processes |

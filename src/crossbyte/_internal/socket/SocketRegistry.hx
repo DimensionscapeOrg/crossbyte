@@ -44,6 +44,9 @@ final class SocketRegistry {
 	**/
 	public var onHandlerError:(error:Dynamic, socket:IPollableSocket) -> Void = null;
 
+	/** What times each handler, where this registry's runtime is being profiled. **/
+	@:noCompletion public var profiler:Null<crossbyte.profiler.Profiler> = null;
+
 	/** Seconds spent blocked in select since last taken; see NativeSocketRegistry. **/
 	@:noCompletion public var __waited:Float = 0.0;
 
@@ -384,10 +387,15 @@ final class SocketRegistry {
 			}
 
 			wait = 0;
-			try {
-				cb.registryOnReadable();
-			} catch (error:Dynamic) {
-				__handlerThrew(error, cb);
+			var timing:Null<crossbyte.profiler.Profiler> = profiler;
+			if (timing != null) {
+				__callProfiled(timing, cb, false);
+			} else {
+				try {
+					cb.registryOnReadable();
+				} catch (error:Dynamic) {
+					__handlerThrew(error, cb);
+				}
 			}
 		}
 		#end
@@ -496,13 +504,40 @@ final class SocketRegistry {
 	#end
 	#end
 
+	/**
+		Runs a socket's handler timed, for the profiler: the name is that of
+		the class that owns the socket, found only for one worth recording.
+	**/
+	@:noCompletion private function __callProfiled(timing:crossbyte.profiler.Profiler, cb:IPollableSocket, writable:Bool):Void {
+		var mark:Int = timing.__enter(crossbyte.profiler.Profiler.COUNT_SOCKET);
+		try {
+			if (writable) {
+				cb.registryOnWritable();
+			} else {
+				cb.registryOnReadable();
+			}
+		} catch (error:Dynamic) {
+			__handlerThrew(error, cb);
+		}
+		if (timing.__left(mark)) {
+			var type:Null<Class<Dynamic>> = Type.getClass(cb);
+			var name:Null<String> = type == null ? null : Type.getClassName(type);
+			timing.__record((name == null ? "Socket" : name.substr(name.lastIndexOf(".") + 1)) + (writable ? " writable" : " readable"));
+		}
+	}
+
 	@:noCompletion private inline function __dispatchReadable(s:Socket):Void {
 		var cb:IPollableSocket = cast s.custom;
 		if (cb != null && !cb.registryClosed) {
-			try {
-				cb.registryOnReadable();
-			} catch (error:Dynamic) {
-				__handlerThrew(error, cb);
+			var timing:Null<crossbyte.profiler.Profiler> = profiler;
+			if (timing != null) {
+				__callProfiled(timing, cb, false);
+			} else {
+				try {
+					cb.registryOnReadable();
+				} catch (error:Dynamic) {
+					__handlerThrew(error, cb);
+				}
 			}
 		}
 	}
@@ -514,10 +549,15 @@ final class SocketRegistry {
 			var cb:IPollableSocket = cast s.custom;
 			if (cb != null && !cb.registryClosed) {
 				__reportingWritable = true;
-				try {
-					cb.registryOnWritable();
-				} catch (error:Dynamic) {
-					__handlerThrew(error, cb);
+				var timing:Null<crossbyte.profiler.Profiler> = profiler;
+				if (timing != null) {
+					__callProfiled(timing, cb, true);
+				} else {
+					try {
+						cb.registryOnWritable();
+					} catch (error:Dynamic) {
+						__handlerThrew(error, cb);
+					}
 				}
 				__reportingWritable = false;
 			}
@@ -542,10 +582,15 @@ final class SocketRegistry {
 	@:noCompletion private inline function __onFlushSocket(sock:Socket):Void {
 		var cb:IPollableSocket = cast sock.custom;
 		if (cb != null && !cb.registryClosed) {
-			try {
-				cb.registryOnWritable();
-			} catch (error:Dynamic) {
-				__handlerThrew(error, cb);
+			var timing:Null<crossbyte.profiler.Profiler> = profiler;
+			if (timing != null) {
+				__callProfiled(timing, cb, true);
+			} else {
+				try {
+					cb.registryOnWritable();
+				} catch (error:Dynamic) {
+					__handlerThrew(error, cb);
+				}
 			}
 		}
 	}

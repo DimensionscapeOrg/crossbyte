@@ -89,6 +89,7 @@ class AllocationBudgetTest extends utest.Test {
 	private static final PAUSE = new Budget("a timer paused and resumed", "pause", [0, 0, 0], [8, 8, 8]);
 	private static final POST = new Budget("a callback posted to the runtime and run", "post", [0, 0, 0], [8, 8, 8]);
 	private static final IDLE_TICK = new Budget("a runtime frame with nothing to do", "frame", [0, 0, 0], [8, 8, 8]);
+	private static final PROFILED_TICK = new Budget("a frame of a runtime being profiled", "frame", [0, 0, 0], [8, 8, 8]);
 	// The HTTP lines and the streamed line were measured later than
 	// MEASURED_ON, on Oracle 8 and Temurin 8 alike for the jvm.
 	private static final HTTP_GET = new Budget("an HTTP/1.1 GET on a kept-alive connection", "request", [152, 152, 240], [256, 256, 368]);
@@ -438,6 +439,31 @@ class AllocationBudgetTest extends utest.Test {
 			__finish();
 			throw error;
 		}
+		__finish();
+	}
+
+	/** One being profiled, a zone and a callback in it. **/
+	public function testAProfiledFrame():Void {
+		var runtime = __start();
+		var zone = new crossbyte.profiler.ProfilerZone("budget");
+		var posted:Void->Void = () -> {
+			zone.begin();
+			zone.end();
+		};
+		var profiler = crossbyte.profiler.Profiler.start(runtime, "budget", 10);
+		var op = () -> {
+			runtime.post(posted);
+			runtime.pump(1 / 60, 0);
+		};
+		try {
+			__warm(op, WARM_CHEAP);
+			__within(PROFILED_TICK, AllocationMeter.measure(op, 20000));
+		} catch (error:Dynamic) {
+			profiler.stop();
+			__finish();
+			throw error;
+		}
+		profiler.stop();
 		__finish();
 	}
 

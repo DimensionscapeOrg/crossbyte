@@ -1530,7 +1530,16 @@ class RPCSession<C:RPCCommands = Dynamic, D = Dynamic> extends EventDispatcher {
 					__inTimeout = timeout;
 					__inRuntime = false;
 					__currentCall = null;
-					handler.dispatch(op, input, requestId);
+					final timing:Null<crossbyte.profiler.Profiler> = crossbyte.profiler.Profiler.__here();
+					if (timing == null) {
+						handler.dispatch(op, input, requestId);
+					} else {
+						final mark:Int = timing.__enter(crossbyte.profiler.Profiler.COUNT_RPC);
+						handler.dispatch(op, input, requestId);
+						if (timing.__left(mark)) {
+							timing.__record("RPC " + handler.__rpc_methodName(op));
+						}
+					}
 					__inRequestId = NOT_DISPATCHING;
 					__currentCall = null;
 				} else {
@@ -1861,7 +1870,16 @@ class RPCSession<C:RPCCommands = Dynamic, D = Dynamic> extends EventDispatcher {
 			__inTimeout = timeout;
 			__inRuntime = true;
 			__currentCall = null;
-			__dispatchRuntimeCall(op, input, frameEnd, requestId);
+			final timing:Null<crossbyte.profiler.Profiler> = crossbyte.profiler.Profiler.__here();
+			if (timing == null) {
+				__dispatchRuntimeCall(op, input, frameEnd, requestId);
+			} else {
+				final mark:Int = timing.__enter(crossbyte.profiler.Profiler.COUNT_RPC);
+				__dispatchRuntimeCall(op, input, frameEnd, requestId);
+				if (timing.__left(mark)) {
+					timing.__record("RPC op " + op);
+				}
+			}
 			__inRequestId = NOT_DISPATCHING;
 			__currentCall = null;
 			return;

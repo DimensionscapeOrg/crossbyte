@@ -6,6 +6,19 @@ All notable changes to CrossByte will be documented in this file.
 
 ### Added
 
+#### Profiling
+
+- `Profiler` records where a runtime's time goes, tick by tick: what went
+  to timers, posted callbacks, tick listeners, sockets and sending, and any
+  one timer, socket handler, RPC method or HTTP request that took long by
+  itself. `Profiler.start()` attaches one to a program as it runs; there is
+  nothing to build differently. `ProfilerZone` names the application's own
+  work.
+- `ProfilerEndpoint` shows it live in a browser, from the program's own
+  `HTTPServer`; `ProfilerReport` saves it as one file that opens anywhere;
+  `Profiler.onSlowTick` says when to; and `Profiler.publish` feeds the
+  totals to `Metrics`. See docs/profiling.md.
+
 #### HTTP
 
 - HTTP/3, by `HTTPServerConfig.http3Enabled`: a server with TLS answers it

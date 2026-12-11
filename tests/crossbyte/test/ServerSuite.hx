@@ -44,6 +44,7 @@ class ServerSuite {
 		// threaded targets' (on Node a spread server is refused).
 		runner.addCase(new crossbyte.http.HTTPServerSpreadTest());
 		runner.addCase(new crossbyte.http.HTTPServerMetricsTest());
+		runner.addCase(new crossbyte.profiler.ProfilerEndpointTest());
 		runner.addCase(new crossbyte.http.RouterServerTest());
 		runner.addCase(new crossbyte.http.HTTPServerH2Test());
 		#if !neko

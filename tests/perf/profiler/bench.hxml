@@ -1,0 +1,9 @@
+-cp src
+--macro crossbyte._internal.macro.StdOverrides.use()
+-lib emitter
+-cp tests
+-cp tests/perf/profiler
+-lib utest
+-D HXCPP_M64
+-main ProfilerBench
+--cpp export/perf-profiler

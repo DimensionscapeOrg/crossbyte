@@ -16,6 +16,7 @@ import crossbyte.events.Event;
 import crossbyte.events.EventDispatcher;
 import crossbyte.events.TickEvent;
 import crossbyte.events.UncaughtErrorEvent;
+import crossbyte.profiler.Profiler;
 import crossbyte.utils.LogLevel;
 import crossbyte.utils.Logger;
 import haxe.EntryPoint;
@@ -537,6 +538,10 @@ final class CrossByte extends EventDispatcher {
 	// throws is logged rather than reported through itself.
 	@:noCompletion private var __reportingUncaught:Bool = false;
 	@:noCompletion private var __cpuTime:Float = 0.0;
+
+	// What records where this runtime's time goes, while something does.
+	// Null from the start, for neko: see __pooledTickEvent.
+	@:noCompletion public var __profiler(default, null):Null<Profiler> = null;
 	@:noCompletion private var __sleepAccuracy:Float = 0.0;
 
 	@:noCompletion private var __isPrimordial:Bool;
@@ -907,10 +912,12 @@ final class CrossByte extends EventDispatcher {
 		}
 
 		var frameStart:Float = Timer.stamp();
+		__profileTick(frameStart, 0.0);
 		__dt = delta;
 		__advanceTimers(delta);
 		__dispatchTick(delta);
 		__flushHeld();
+		__profileLap(Profiler.FLUSH);
 		if (!__getRunning()) {
 			__cpuTime = Timer.stamp() - frameStart;
 			return;
@@ -920,14 +927,16 @@ final class CrossByte extends EventDispatcher {
 		// What the poll spent blocked is the host's timeout, not this frame's
 		// work; see __pollBasedMainLoop.
 		__socketRegistry.__waited = 0.0;
-		__socketRegistry.update(socketTimeout);
+		__updateSockets(socketTimeout);
 		__flushHeld();
+		__profileLap(Profiler.FLUSH);
 		// As the runtime's own loops do: a socket that stopped with its share
 		// of the pass taken is read again while the host's frame lasts, not
 		// at its next one.
 		while ((__socketRegistry.__moreToRead || __flushesWaiting()) && Timer.stamp() - frameStart < delta && __getRunning()) {
-			__socketRegistry.update(0);
+			__updateSockets(0);
 			__flushHeld();
+			__profileLap(Profiler.FLUSH);
 		}
 		__cpuTime = Timer.stamp() - frameStart - __socketRegistry.__waited;
 		#else
@@ -1086,13 +1095,19 @@ final class CrossByte extends EventDispatcher {
 		if (batch == null) {
 			return;
 		}
+		var profiler:Null<Profiler> = __timedBy;
 		for (callback in batch) {
+			var mark:Int = profiler == null ? 0 : profiler.__enter(Profiler.COUNT_POSTED);
 			try {
 				callback();
 			} catch (error:Dynamic) {
 				__uncaught(error, UncaughtErrorEvent.POSTED);
 			}
+			if (profiler != null && profiler.__left(mark)) {
+				profiler.__record("Posted callback");
+			}
 		}
+		__profileLap(Profiler.POSTED);
 		// Kept for a batch to come, unless a burst made it large.
 		if (batch.length <= POSTED_SPARE_LIMIT) {
 			batch.resize(0);
@@ -1420,7 +1435,61 @@ final class CrossByte extends EventDispatcher {
 		if (__timer.cutShort) {
 			__timerOverruns++;
 		}
+		__profileLap(Profiler.TIMERS);
 	}
+
+	// ==== Profiling ====
+
+	// The profiler, where it times each callback: what the places that run
+	// them look at.
+	@:noCompletion private var __timedBy:Null<Profiler> = null;
+
+	/** Sets what profiles this runtime, on its own thread; see Profiler. **/
+	@:noCompletion public function __setProfiler(profiler:Null<Profiler>, callbacks:Bool):Void {
+		__profiler = profiler;
+		__timedBy = callbacks ? profiler : null;
+		__timer.profiler = __timedBy;
+		#if !js
+		if (__socketRegistry != null) {
+			__socketRegistry.profiler = __timedBy;
+		}
+		#end
+	}
+
+	@:noCompletion private inline function __profileTick(now:Float, budget:Float):Void {
+		var profiler:Null<Profiler> = __profiler;
+		if (profiler != null) {
+			profiler.__beginTick(now, budget);
+		}
+	}
+
+	// Ends a part of the tick: what ran since the last one ended.
+	@:noCompletion private inline function __profileLap(phase:Int):Void {
+		var profiler:Null<Profiler> = __profiler;
+		if (profiler != null) {
+			profiler.__lap(phase);
+		}
+	}
+
+	#if !js
+	@:noCompletion private inline function __updateSockets(timeout:Float):Void {
+		var profiler:Null<Profiler> = __profiler;
+		if (profiler == null) {
+			__socketRegistry.update(timeout);
+		} else {
+			__updateSocketsProfiled(profiler, timeout);
+		}
+	}
+
+	// The update's own wait is not the runtime's work. The registry is held
+	// here: a handler that exits a host-driven runtime takes the field's.
+	@:noCompletion private function __updateSocketsProfiled(profiler:Profiler, timeout:Float):Void {
+		var registry = __socketRegistry;
+		var waited:Float = registry.__waited;
+		registry.update(timeout);
+		profiler.__lapAfter(Profiler.SOCKETS, registry.__waited - waited);
+	}
+	#end
 
 	@:noCompletion private function get_timerBacklog():Int {
 		return __timer.overdue();
@@ -1924,9 +1993,13 @@ final class CrossByte extends EventDispatcher {
 			__runPosted();
 		}
 
-		if (!hasEventListener(TickEvent.TICK)) {
-			return;
+		if (hasEventListener(TickEvent.TICK)) {
+			__dispatchTickEvent(delta);
+			__profileLap(Profiler.TICK);
 		}
+	}
+
+	@:noCompletion private function __dispatchTickEvent(delta:Float):Void {
 
 		// Contained per listener: the listeners on a runtime's tick belong to
 		// unrelated components, and one's failure must not skip every listener
@@ -2025,6 +2098,9 @@ final class CrossByte extends EventDispatcher {
 			__wakeSocket = null;
 		}
 		#end
+		if (__profiler != null) {
+			__profiler.__exited();
+		}
 		__releaseThreadLocal();
 		#if (cpp && windows)
 		if (__isPrimordial) {
@@ -2092,39 +2168,46 @@ final class CrossByte extends EventDispatcher {
 		var frameStart:Float = Timer.stamp();
 		var delta:Float = frameStart - __lastFrameStamp;
 		__lastFrameStamp = frameStart;
+		__profileTick(frameStart, __tickInterval);
 		__dt = delta;
 		__advanceTimers(delta);
 		__dispatchTick(delta);
 		__flushHeld();
+		__profileLap(Profiler.FLUSH);
 		__cpuTime = Timer.stamp() - frameStart;
 		#else
 		var frameStart:Float = __frameStart = Timer.stamp();
+		__profileTick(frameStart, __tickInterval);
 		__advanceTimers(__dt);
 		__dispatchTick(__dt);
 		__flushHeld();
+		__profileLap(Profiler.FLUSH);
 		if (!__getRunning()) {
 			return;
 		}
 		#if !js
-		__socketRegistry.update(0);
+		__updateSockets(0);
 		__flushHeld();
+		__profileLap(Profiler.FLUSH);
 		// A socket that stopped with its share of the pass taken is read
 		// again at once while the frame has time left, rather than at the
 		// next frame with the frame slept out in between: polled once a
 		// frame, a socket at the default 12 ticks a second would be read a
 		// megabyte every 84 ms however fast its data came.
 		while ((__socketRegistry.__moreToRead || __flushesWaiting()) && Timer.stamp() < __frameDeadline && __getRunning()) {
-			__socketRegistry.update(0);
+			__updateSockets(0);
 			if (__hasPosted) {
 				__runPosted();
 			}
 			__flushHeld();
+			__profileLap(Profiler.FLUSH);
 		}
 		#end
 
 		#if cpp
 		if (collectWhenIdle) {
 			__collectIfIdle();
+			__profileLap(Profiler.GC);
 		}
 		#end
 		__cpuTime = __dt = Timer.stamp() - frameStart;
@@ -2141,9 +2224,11 @@ final class CrossByte extends EventDispatcher {
 		throw new IllegalOperationError("The POLL main loop needs a pollable socket set, which no JavaScript target has: sockets there are delivered by the runtime, not polled for. Use the DEFAULT main loop.");
 		#else
 		var frameStart:Float = __frameStart = Timer.stamp();
+		__profileTick(frameStart, __tickInterval);
 		__advanceTimers(__dt);
 		__dispatchTick(__dt);
 		__flushHeld();
+		__profileLap(Profiler.FLUSH);
 		if (!__getRunning()) {
 			return;
 		}
@@ -2152,6 +2237,7 @@ final class CrossByte extends EventDispatcher {
 		// Before the poll the rest of the frame is spent in, which is the gap.
 		if (collectWhenIdle) {
 			__collectIfIdle();
+			__profileLap(Profiler.GC);
 		}
 		#end
 		__cpuTime = __dt = Timer.stamp() - frameStart;
@@ -2192,7 +2278,7 @@ final class CrossByte extends EventDispatcher {
 			polled = true;
 			#if !js
 			// Not blocking while a flush waits for its turn: it is work in hand.
-			__socketRegistry.update(remaining >= MIN_POLL_WAIT && !__flushesWaiting() ? remaining : 0);
+			__updateSockets(remaining >= MIN_POLL_WAIT && !__flushesWaiting() ? remaining : 0);
 			#end
 			// Handed over from another thread, which wrote to the wake socket
 			// so that the poll above returned for it.
@@ -2200,6 +2286,7 @@ final class CrossByte extends EventDispatcher {
 				__runPosted();
 			}
 			__flushHeld();
+			__profileLap(Profiler.FLUSH);
 			remaining = __frameDeadline - Timer.stamp();
 		}
 
@@ -2341,8 +2428,13 @@ final class CrossByte extends EventDispatcher {
 	// includes it.
 	@:noCompletion private function __runPostedNow():Void {
 		var start:Float = Timer.stamp();
+		if (__profiler != null) {
+			// What came before was the wait.
+			__profiler.__skip();
+		}
 		__runPosted();
 		__flushHeld();
+		__profileLap(Profiler.FLUSH);
 		__cpuTime += Timer.stamp() - start;
 	}
 

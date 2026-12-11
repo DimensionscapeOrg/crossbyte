@@ -1121,6 +1121,26 @@ final class HTTPRequestHandler extends EventDispatcher {
 	 * connection after it (`__decideKeepAlive`).
 	 */
 	@:noCompletion private function __dispatchRequest():Void {
+		var timing:Null<crossbyte.profiler.Profiler> = crossbyte.profiler.Profiler.__here();
+		if (timing == null) {
+			__routeRequest();
+			return;
+		}
+
+		// Read now: answering it can begin the connection's next request.
+		var method:String = __method;
+		var path:String = __requestPath;
+		var mark:Int = timing.__enter(crossbyte.profiler.Profiler.COUNT_HTTP);
+		__routeRequest();
+		if (timing.__left(mark)) {
+			// By the path's first part, which says what kind of request it is;
+			// the rest can name whose.
+			var cut:Int = path.indexOf("/", 1);
+			timing.__record("HTTP " + method + " " + (cut < 0 ? path : path.substr(0, cut)));
+		}
+	}
+
+	@:noCompletion private function __routeRequest():Void {
 		// Files and rewrites are resolved only once the chain lets the request
 		// through, so a request a route answers pays for no filesystem
 		// lookups on the runtime's own thread.

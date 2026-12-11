@@ -14,6 +14,9 @@ interface ITimerScheduler {
 	**/
 	public var onError:Dynamic->Void;
 
+	/** What times each callback, where its runtime is being profiled. **/
+	public var profiler:Null<crossbyte.profiler.Profiler>;
+
 	public function setTimeout(delay:Float, callback:TimerHandle->Void):TimerHandle;
 	public function setTimeoutVoid(delay:Float, callback:Void->Void):TimerHandle;
 	public function setInterval(delay:Float, interval:Float, callback:TimerHandle->Void):TimerHandle;

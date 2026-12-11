@@ -172,6 +172,14 @@ abstract class RPCHandler<C:RPCCommands = Dynamic, D = Dynamic> {
 	}
 
 	/**
+		The name of the method `op` calls, for the profiler: generated with a
+		generated `dispatch`, and the op itself for one written by hand.
+	**/
+	@:noCompletion public function __rpc_methodName(op:Int):String {
+		return "op " + op;
+	}
+
+	/**
 		The fingerprint of the methods this handler answers, `RPCOps.fingerprint`
 		of their ops: what a session's hello says it answers. Generated with a
 		generated `dispatch`; 0 for one written by hand, which says nothing.

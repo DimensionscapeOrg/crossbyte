@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>CrossByte Profiler</title>
+	<link rel="icon" href="data:,">
+	<style>/*viewer.css*/</style>
+</head>
+<body>
+	<header class="topbar">
+		<div class="brand"><span>CrossByte <b>Profiler</b></span></div>
+		<select id="session-select" title="Runtime"></select>
+		<span id="live-pill" class="pill offline"><span class="dot"></span><span class="pill-text">Offline</span></span>
+		<button type="button" id="follow-button" title="Follow the newest tick (L)">Go live</button>
+		<button type="button" id="pause-button" title="Pause reading the live session (Space)">Pause</button>
+		<div class="spacer"></div>
+		<button type="button" id="open-button" title="Open a saved trace (.ndjson)">Open</button>
+		<button type="button" id="save-button" title="Save this session as a trace">Save</button>
+		<button type="button" id="remove-button" title="Close this session">Close</button>
+		<button type="button" id="help-button" class="icon" title="Keyboard shortcuts (?)">?</button>
+		<input type="file" id="file-input" accept=".ndjson,.json,.txt" multiple hidden>
+	</header>
+
+	<section class="strip-area" aria-label="Ticks">
+		<canvas id="strip" class="strip"></canvas>
+		<canvas id="minimap" class="minimap"></canvas>
+		<div class="strip-legend">
+			<div class="segmented" id="strip-scale" title="Bar height: the work done in each tick, or the whole tick with its wait for the next">
+				<button type="button" data-scale="work">Work</button><button type="button" data-scale="frame">Whole tick</button>
+			</div>
+			<span id="strip-phases" class="strip-phases"></span>
+			<span class="muted">Drag to select · wheel to zoom · shift+wheel to pan · double-click to go live</span>
+		</div>
+	</section>
+
+	<main class="workspace">
+		<section class="timeline-area" aria-label="Timeline">
+			<div id="timeline-scroll" class="timeline-scroll"><canvas id="timeline" class="timeline"></canvas></div>
+		</section>
+		<aside id="inspector" class="inspector" aria-label="Inspector"></aside>
+	</main>
+
+	<div id="splitter" class="splitter" title="Drag to resize"></div>
+
+	<section id="dock" class="dock" aria-label="Details">
+		<nav id="dock-tabs" class="dock-tabs" role="tablist"></nav>
+		<div id="dock-body" class="dock-body"></div>
+	</section>
+
+	<footer class="statusbar">
+		<span id="status-connection"></span>
+		<span id="status-selection"></span>
+		<span id="status-session"></span>
+	</footer>
+
+	<div id="tooltip" class="tooltip" hidden></div>
+
+	<div id="help" class="overlay" hidden>
+		<div class="help-card">
+			<h2>Keyboard and mouse</h2>
+			<table>
+				<tr><td>Drag on the strip</td><td>Select ticks</td></tr>
+				<tr><td>← →</td><td>Previous or next tick (shift extends the selection)</td></tr>
+				<tr><td>Wheel</td><td>Zoom the strip or the timeline</td></tr>
+				<tr><td>Shift + wheel, or drag the timeline</td><td>Pan</td></tr>
+				<tr><td>Click a zone</td><td>Inspect it across the selection</td></tr>
+				<tr><td>F, or double-click the timeline</td><td>Fit the timeline to the selection</td></tr>
+				<tr><td>L, End, or double-click the strip</td><td>Follow the newest tick</td></tr>
+				<tr><td>Space</td><td>Pause or resume the live session</td></tr>
+				<tr><td>1 to 3</td><td>Detail tabs</td></tr>
+				<tr><td>Esc</td><td>Clear focus and highlight</td></tr>
+			</table>
+			<p class="muted">Drop a trace file anywhere to open it.</p>
+			<button type="button" data-close>Close</button>
+		</div>
+	</div>
+
+	<!--trace-->
+	<script type="module">/*viewer.js*/</script>
+</body>
+</html>

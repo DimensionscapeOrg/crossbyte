@@ -136,6 +136,7 @@ jobs:
             http2 \
             localconnection \
             multicore \
+            profiler \
             rpc-greeter \
             rudp \
             sharedchannel \
@@ -1109,6 +1110,7 @@ jobs:
             @("http2", "cpp.hxml"),
             @("localconnection", "cpp.hxml"),
             @("multicore", "cpp.hxml"),
+            @("profiler", "cpp.hxml"),
             @("rpc-greeter", "cpp.hxml"),
             @("rudp", "cpp.hxml"),
             @("sharedchannel", "cpp.hxml"),

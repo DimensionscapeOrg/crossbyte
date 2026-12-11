@@ -705,6 +705,7 @@ class TestSuites {
 	public static function addMetrics(runner:Runner):Void {
 		runner.addCase(new crossbyte.metrics.MetricsTest());
 		runner.addCase(new crossbyte.metrics.MetricsEndpointTest());
+		runner.addCase(new crossbyte.profiler.ProfilerTest());
 	}
 
 	/**
