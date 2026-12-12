@@ -15,6 +15,9 @@ final class QuicSentPacket {
 	public var ackEliciting:Bool = false;
 	public var inFlight:Bool = false;
 
+	/** Whether this was a probe of the path's MTU, whose loss says nothing of congestion (RFC 9000 §14.4). **/
+	public var mtuProbe:Bool = false;
+
 	/** The largest packet number an ACK in this packet acknowledged, or -1: once this is acknowledged, those need not be again. **/
 	public var largestAcknowledged:Float = -1.0;
 
@@ -32,6 +35,7 @@ final class QuicSentPacket {
 		size = 0;
 		ackEliciting = false;
 		inFlight = false;
+		mtuProbe = false;
 		largestAcknowledged = -1.0;
 		frameCount = 0;
 	}

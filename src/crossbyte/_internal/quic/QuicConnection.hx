@@ -122,6 +122,16 @@ class QuicConnection {
 	/** Whether the peer has shown it receives at `peerAddress` since it moved there. **/
 	public var pathValidated(default, null):Bool = true;
 
+	/**
+		Whether path MTU discovery may send datagrams larger than
+		`config.maxDatagramSize`: only from a socket that refuses to fragment
+		them, as the endpoint knows.
+	**/
+	public var pathMtuDiscovery:Bool = true;
+
+	/** The largest datagram the path is known to carry, and the search for more. **/
+	public final pathMtu:QuicPathMtu;
+
 	@:allow(crossbyte._internal.quic.QuicEndpoint)
 	@:noCompletion private var __issuer:Null<QuicCidIssuer> = null;
 
@@ -232,6 +242,8 @@ class QuicConnection {
 	@:noCompletion private var __pacedUntil:Float = 0.0;
 	// The spaces, as bits, whose data the window and the pacer let go now.
 	@:noCompletion private var __open:Int = 0;
+	// Whether the packet being built is a probe of the path's MTU.
+	@:noCompletion private var __mtuProbing:Bool = false;
 	@:noCompletion private var __closeFramePending:Bool = false;
 	@:noCompletion private var __closedReported:Bool = false;
 	@:noCompletion private var __now:Float = 0.0;
@@ -250,6 +262,7 @@ class QuicConnection {
 		this.version = version;
 		__now = now;
 		recovery = new QuicRecovery(config.maxDatagramSize);
+		pathMtu = new QuicPathMtu(config.maxDatagramSize);
 		recovery.onAcked = __onPacketAcked;
 		recovery.onLost = __onPacketLost;
 		recovery.peerValidatedAddress = isServer;
@@ -422,14 +435,29 @@ class QuicConnection {
 		return stream;
 	}
 
+	/**
+		The largest DATAGRAM payload that fits a packet now: the datagram size
+		in use, less a short header with the longest packet number, the AEAD
+		tag, and the frame's type and length.
+	**/
+	public var maxDatagramPayload(get, never):Int;
+
+	private inline function get_maxDatagramPayload():Int {
+		return pathMtu.size - (1 + remoteCid.length + 4) - QuicAead.TAG_LENGTH - 3;
+	}
+
 	/** The stream with `id`, while it is open. **/
 	public inline function stream(id:Int):Null<QuicStream> {
 		return __streams.get(id);
 	}
 
-	/** Sends `data` as one unreliable DATAGRAM frame (RFC 9221). False when the peer accepts none that large. **/
+	/**
+		Sends `data` as one unreliable DATAGRAM frame (RFC 9221). False when
+		the peer accepts none that large, or one would not fit a packet.
+	**/
 	public function sendDatagram(data:Bytes):Bool {
-		if (peerParameters == null || peerParameters.maxDatagramFrameSize < data.length + 3 || state >= CLOSING) {
+		if (peerParameters == null || peerParameters.maxDatagramFrameSize < data.length + 3 || data.length > maxDatagramPayload
+			|| state >= CLOSING) {
 			return false;
 		}
 		__datagramsOut.push(data);
@@ -526,9 +554,23 @@ class QuicConnection {
 		}
 		if (recovery.lossDetectionTimer > 0 && now >= recovery.lossDetectionTimer) {
 			var space:Int = recovery.onTimeout(now);
+			__checkMtu(now);
 			if (space >= 0) {
 				__probe(space);
 			}
+		}
+	}
+
+	/**
+		Whether datagrams of the size in use still get through: not when runs
+		of them are lost while smaller ones arrive, nor when two probe
+		timeouts in a row go unanswered. Then back to the base size, as a
+		probe timeout's packets are built.
+	**/
+	@:noCompletion private function __checkMtu(now:Float):Void {
+		if (pathMtu.size > pathMtu.base && (pathMtu.blackHole || recovery.ptoCount >= 2)) {
+			pathMtu.onBlackHole(now);
+			recovery.congestion.setMaxDatagramSize(pathMtu.size);
 		}
 	}
 
@@ -553,7 +595,7 @@ class QuicConnection {
 			if (p == null || !p.ackEliciting) {
 				continue;
 			}
-			__onPacketLost(space, p);
+			__requeue(p);
 			if (space == APPLICATION) {
 				break;
 			}
@@ -793,6 +835,7 @@ class QuicConnection {
 				if (!recovery.onAckReceived(space, f, delay, __nextPn[space], now)) {
 					__closeWith(QuicTransportError.PROTOCOL_VIOLATION, "an ACK of a packet never sent");
 				}
+				__checkMtu(now);
 				if (!isServer && space == HANDSHAKE) {
 					recovery.peerValidatedAddress = true;
 				}
@@ -1025,6 +1068,8 @@ class QuicConnection {
 		__pathDeadline = now + 3 * recovery.ptoDuration();
 		if (!sameHost) {
 			// Another host: what this one knew of the path says nothing of that one.
+			pathMtu.reset();
+			recovery.congestion.setMaxDatagramSize(pathMtu.size);
 			recovery.resetPath();
 		}
 	}
@@ -1391,6 +1436,14 @@ class QuicConnection {
 	// ------------------------------------------------------------ settling
 
 	@:noCompletion private function __onPacketAcked(space:Int, p:QuicSentPacket):Void {
+		if (space == APPLICATION) {
+			if (p.mtuProbe) {
+				pathMtu.onProbeAcked(p.size, __now);
+				recovery.congestion.setMaxDatagramSize(pathMtu.size);
+			} else {
+				pathMtu.onAcked(p.packetNumber, p.size);
+			}
+		}
 		if (p.largestAcknowledged >= 0 && p.largestAcknowledged + 1 > __receivedFloor[space]) {
 			// The peer has our ACK up to there: no need to report those again.
 			__receivedFloor[space] = p.largestAcknowledged + 1;
@@ -1428,6 +1481,18 @@ class QuicConnection {
 	}
 
 	@:noCompletion private function __onPacketLost(space:Int, p:QuicSentPacket):Void {
+		if (space == APPLICATION) {
+			if (p.mtuProbe) {
+				pathMtu.onProbeLost(p.size, __now);
+			} else {
+				pathMtu.onLost(p.packetNumber, p.size);
+			}
+		}
+		__requeue(p);
+	}
+
+	/** Queues again what `p` carried, to go in another packet. **/
+	@:noCompletion private function __requeue(p:QuicSentPacket):Void {
 		for (i in 0...p.frameCount) {
 			var f:QuicSentFrame = p.frames[i];
 			switch (f.kind) {
@@ -1482,8 +1547,9 @@ class QuicConnection {
 
 	/**
 		The next datagram to send, written into `out` (room for at least
-		`config.maxDatagramSize`). Returns its length, 0 when there is nothing
-		to send now. Call until it returns 0.
+		`config.maxDatagramSize`; path MTU discovery tries no more than its
+		length). Returns its length, 0 when there is nothing to send now.
+		Call until it returns 0.
 	**/
 	public function send(out:Bytes, now:Float):Int {
 		__now = now;
@@ -1491,7 +1557,7 @@ class QuicConnection {
 		if (state == CLOSED || state == DRAINING) {
 			return 0;
 		}
-		var limit:Int = config.maxDatagramSize;
+		var limit:Int = pathMtu.size;
 		if (out.length < limit) {
 			limit = out.length;
 		}
@@ -1538,6 +1604,20 @@ class QuicConnection {
 			return w.position;
 		}
 
+		var probe:Int = __mtuProbeSize(now, out.length);
+		if (probe > 0) {
+			w.reset(out, 0, probe);
+			__mtuProbing = true;
+			__buildPacket(APPLICATION, w, now, probe, false);
+			__mtuProbing = false;
+			if (w.position > 0) {
+				__bytesSent += w.position;
+				__pathSent += w.position;
+				return w.position;
+			}
+			w.reset(out, 0, limit);
+		}
+
 		// The spaces with something to send, as bits.
 		var wanting:Int = 0;
 		var lastSpace:Int = -1;
@@ -1569,6 +1649,42 @@ class QuicConnection {
 		__bytesSent += w.position;
 		__pathSent += w.position;
 		return w.position;
+	}
+
+	/**
+		The size of a probe of the path's MTU to send now, or 0: once the
+		handshake is confirmed, on a validated path, within the window and
+		the pacer as any packet, and no larger than `room` or the peer's
+		max_udp_payload_size.
+	**/
+	@:noCompletion private function __mtuProbeSize(now:Float, room:Int):Int {
+		if (!pathMtuDiscovery || !handshakeConfirmed || !pathValidated || __writeKey[APPLICATION] == null) {
+			return 0;
+		}
+		if (!pathMtu.started) {
+			var ceiling:Int = config.pathMtuCeiling;
+			if (peerParameters != null && peerParameters.maxUdpPayloadSize < ceiling) {
+				ceiling = Std.int(peerParameters.maxUdpPayloadSize);
+			}
+			if (room < ceiling) {
+				ceiling = room;
+			}
+			pathMtu.start(ceiling, now);
+		}
+		var size:Int = pathMtu.probeSize(now);
+		if (size <= 0) {
+			return 0;
+		}
+		var at:Float = recovery.sendTime(now);
+		if (size > room || recovery.bytesInFlight + size > recovery.congestion.window || at > now) {
+			// Not now: asked again on the next send, which the pacer's time wakes for.
+			if (at > now && (__pacedUntil == 0 || at < __pacedUntil)) {
+				__pacedUntil = at;
+			}
+			pathMtu.onProbeNotSent(size);
+			return 0;
+		}
+		return size;
 	}
 
 	@:noCompletion private inline function __elsewhere(r:PathResponse):Bool {
@@ -1705,6 +1821,13 @@ class QuicConnection {
 			var reason:Bytes = Bytes.ofString(application || !closeApplication ? closeReason : "");
 			var reasonLength:Int = reason.length > 64 ? 64 : reason.length;
 			QuicFrameWriter.connectionClose(w, application, code, 0.0, reason, 0, reasonLength);
+		} else if (__mtuProbing) {
+			// PING and PADDING alone: a probe is more likely lost than any
+			// other packet, and nothing else should be lost with it.
+			QuicFrameWriter.ping(w);
+			packet.addKind(QuicSentFrame.PING);
+			packet.mtuProbe = true;
+			eliciting = true;
 		} else {
 			if (__ackDue(space, now)) {
 				__writeAck(space, w, now, packet);
@@ -1900,8 +2023,18 @@ class QuicConnection {
 			}
 		}
 
-		while (__datagramsOut.length > 0 && w.remaining >= __datagramsOut[0].length + 3) {
-			var d:Bytes = __datagramsOut.shift();
+		while (__datagramsOut.length > 0) {
+			var d:Bytes = __datagramsOut[0];
+			if (w.remaining < d.length + 3) {
+				if (d.length > maxDatagramPayload) {
+					// The path no longer carries packets that large: dropped,
+					// as the network might have, and not left in the way.
+					__datagramsOut.shift();
+					continue;
+				}
+				break;
+			}
+			__datagramsOut.shift();
 			QuicFrameWriter.datagram(w, d, 0, d.length, true);
 			packet.addKind(QuicSentFrame.DATAGRAM);
 			wrote = true;

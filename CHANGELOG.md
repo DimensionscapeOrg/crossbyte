@@ -55,6 +55,11 @@ All notable changes to CrossByte will be documented in this file.
   path, 5 MB took 6.0 s with 1% loss, from 7.7, and 11.0 s with 3%, from
   13.7; at 100 Mbit with a 100 ms round trip and a 25 ms queue, 40 MB took
   4.0 s, from 6.1.
+- Natively, an HTTP/3 connection finds the largest datagram its path
+  carries, up to 1,452 bytes (path MTU discovery, RFC 8899), where it sent
+  1,200 throughout, and goes back to 1,200 when larger ones stop getting
+  through. The JDK and Node cannot set the don't-fragment bit discovery
+  needs, and keep to 1,200.
 
 ## 1.2.0 - 2026-12-12
 

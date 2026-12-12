@@ -46,6 +46,12 @@ extern class NativeSocketAddress {
 	@:native("crossbyte_udp_ignore_unreachable") public static function ignoreUnreachable(socket:Dynamic):Void;
 
 	/**
+		Asks that this datagram socket's sends are never fragmented (the DF bit
+		over IPv4), as path MTU discovery needs. True where the system took it.
+	**/
+	@:native("crossbyte_udp_dont_fragment") public static function dontFragment(socket:Dynamic):Bool;
+
+	/**
 		Datagrams received in batches, by one `recvmmsg` (Linux; see
 		NativeSocketAddress.cpp). `batchSupported` says whether there are
 		any here; `batchNew` maps a batch of `capacity` slots of 64 KB, or

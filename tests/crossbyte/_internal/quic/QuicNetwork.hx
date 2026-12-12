@@ -26,6 +26,11 @@ class QuicNetwork {
 
 	public var queueLimit:Int = 1000000;
 
+	/** The largest datagram the path carries either way; a larger one is dropped, as a router drops one with DF set. **/
+	public var mtu:Int = 1500;
+
+	public var tooLarge:Int = 0;
+
 	// When the link will have sent all that waits for it.
 	@:noCompletion private var __linkFree:Float = 0.0;
 
@@ -154,6 +159,11 @@ class QuicNetwork {
 
 	@:noCompletion private function __post(data:Bytes, toServer:Bool):Void {
 		var index:Int = toServer ? sentToServer++ : sentToClient++;
+		if (data.length > mtu) {
+			tooLarge++;
+			droppedCount++;
+			return;
+		}
 		if ((drop != null && drop(toServer, index, data)) || (lossRate > 0 && __random() < lossRate)) {
 			droppedCount++;
 			return;

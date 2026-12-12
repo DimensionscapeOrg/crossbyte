@@ -30,8 +30,14 @@ final class QuicConnectionConfig {
 	/** The largest DATAGRAM frame accepted (RFC 9221), or -1 to accept none. **/
 	public var maxDatagramFrameSize:Float = -1.0;
 
-	/** The largest UDP payload this side sends: 1200, the size every path must carry, until path MTU discovery. **/
+	/** The largest UDP payload this side sends until path MTU discovery finds more: 1200, the size every path must carry. **/
 	public var maxDatagramSize:Int = 1200;
+
+	/**
+		The largest UDP payload path MTU discovery tries, or 0 for none: 1452
+		is what a 1500-byte Ethernet frame carries under IPv6's header.
+	**/
+	public var pathMtuCeiling:Int = 1452;
 
 	public function new() {}
 }

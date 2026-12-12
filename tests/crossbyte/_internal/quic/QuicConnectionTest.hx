@@ -492,5 +492,128 @@ class QuicConnectionTest extends utest.Test {
 		Assert.isTrue(n.run(() -> got.length == 1, 5.0));
 		Assert.equals("ping", got[0]);
 	}
+
+	public function testADatagramIsAsLargeAsAPacketCarries():Void {
+		if (!ready()) {
+			return;
+		}
+		var config:QuicConnectionConfig = new QuicConnectionConfig();
+		config.maxDatagramFrameSize = 65535.0;
+		var n:QuicNetwork = network(config, config);
+		var got:Array<Int> = [];
+		n.onServer = (server) -> server.onDatagram = (d) -> got.push(d.length);
+		Assert.isTrue(n.run(() -> confirmed(n) && n.client.pathMtu.size == 1452, 5.0));
+		var most:Int = n.client.maxDatagramPayload;
+		Assert.isTrue(most > 1400, 'room for $most');
+		Assert.isFalse(n.client.sendDatagram(Bytes.alloc(most + 1)), "past what a packet carries");
+		Assert.isTrue(n.client.sendDatagram(Bytes.alloc(most)));
+		Assert.isTrue(n.run(() -> got.length == 1, 5.0));
+		Assert.equals(most, got[0]);
+		// Queued, and then the path shrinks under it: it is dropped, not left in the way.
+		Assert.isTrue(n.client.sendDatagram(Bytes.alloc(most)));
+		n.client.pathMtu.onBlackHole(n.now);
+		Assert.isTrue(n.client.sendDatagram(Bytes.alloc(100)));
+		Assert.isTrue(n.run(() -> got.length == 2, 5.0));
+		Assert.equals(100, got[1]);
+	}
+
+	public function testPathMtuDiscoveryFindsWhatThePathCarries():Void {
+		if (!ready()) {
+			return;
+		}
+		for (mtu in [1500, 1452, 1400, 1280, 1200]) {
+			var n:QuicNetwork = network(null, null, mtu);
+			n.mtu = mtu;
+			n.onServer = echo;
+			var largest:Int = 0;
+			n.drop = (toServer, index, data) -> {
+				if (data.length <= mtu && data.length > largest) {
+					largest = data.length;
+				}
+				return false;
+			};
+			Assert.isTrue(n.run(() -> confirmed(n), 5.0));
+			var data:Bytes = pattern(300000, mtu);
+			var result:Array<Bytes> = [];
+			exchange(n.client, data, result);
+			Assert.isTrue(n.run(() -> result.length == 1 && !n.client.pathMtu.searching && !n.server.pathMtu.searching, 60.0),
+				'MTU $mtu: stalled at ${n.now}');
+			Assert.equals(0, data.compare(result[0]), 'MTU $mtu');
+			for (c in [n.client, n.server]) {
+				var size:Int = c.pathMtu.size;
+				var expected:Int = mtu < 1452 ? mtu : 1452;
+				// Within a search's step of the most the path carries, never past it.
+				Assert.isTrue(size <= expected && expected - size < 20, 'MTU $mtu: found ${size}');
+				Assert.equals(size, c.recovery.congestion.maxDatagramSize, "full packets are that size");
+			}
+			Assert.isTrue(largest <= mtu && (mtu == 1200 || largest > 1200), 'MTU $mtu: the largest datagram that arrived was $largest');
+		}
+	}
+
+	public function testABlackHoleFallsBackAndTheSearchFindsTheSmallerPath():Void {
+		if (!ready()) {
+			return;
+		}
+		var n:QuicNetwork = network(null, null, 21);
+		n.onServer = echo;
+		Assert.isTrue(n.run(() -> confirmed(n) && n.client.pathMtu.size == 1452 && n.server.pathMtu.size == 1452, 5.0));
+		var data:Bytes = pattern(400000, 9);
+		var result:Array<Bytes> = [];
+		exchange(n.client, data, result);
+		Assert.isTrue(n.run(() -> n.client.recovery.bytesInFlight > 20000, 5.0));
+		// A tunnel, say, comes into the route: 1452 no longer fits, either way.
+		n.mtu = 1300;
+		Assert.isTrue(n.run(() -> result.length == 1 && !n.client.pathMtu.searching && !n.server.pathMtu.searching, 60.0), 'stalled at ${n.now}');
+		Assert.equals(0, data.compare(result[0]));
+		for (c in [n.client, n.server]) {
+			Assert.isTrue(c.pathMtu.size <= 1300 && c.pathMtu.size > 1280, 'found ${c.pathMtu.size}');
+		}
+		Assert.isTrue(n.tooLarge > 0);
+	}
+
+	public function testWithoutDiscoveryNothingGoesPastTheBase():Void {
+		if (!ready()) {
+			return;
+		}
+		var n:QuicNetwork = network();
+		n.client.pathMtuDiscovery = false;
+		n.onServer = (server) -> {
+			server.pathMtuDiscovery = false;
+			echo(server);
+		};
+		var largest:Int = 0;
+		n.drop = (toServer, index, data) -> {
+			if (data.length > largest) {
+				largest = data.length;
+			}
+			return false;
+		};
+		Assert.isTrue(n.run(() -> confirmed(n), 5.0));
+		var data:Bytes = pattern(100000, 4);
+		var result:Array<Bytes> = [];
+		exchange(n.client, data, result);
+		Assert.isTrue(n.run(() -> result.length == 1, 30.0));
+		Assert.equals(1200, largest);
+		Assert.equals(1200, n.client.pathMtu.size);
+		Assert.equals(1200, n.server.pathMtu.size);
+	}
+
+	public function testThePeersMaxUdpPayloadSizeCapsTheSearch():Void {
+		if (!ready()) {
+			return;
+		}
+		var n:QuicNetwork = network();
+		n.onServer = echo;
+		// Stops with the client just confirmed, before it has sent anything since.
+		Assert.isTrue(n.run(() -> confirmed(n), 5.0));
+		Assert.isFalse(n.client.pathMtu.started);
+		// As if the server had said so in its transport parameters.
+		n.client.peerParameters.maxUdpPayloadSize = 1350;
+		var data:Bytes = pattern(100000, 2);
+		var result:Array<Bytes> = [];
+		exchange(n.client, data, result);
+		Assert.isTrue(n.run(() -> result.length == 1 && !n.client.pathMtu.searching, 30.0));
+		Assert.isTrue(n.client.pathMtu.size <= 1350 && n.client.pathMtu.size > 1330, 'found ${n.client.pathMtu.size}');
+	}
 	#end
 }

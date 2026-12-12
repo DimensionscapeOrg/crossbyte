@@ -271,7 +271,8 @@ final class QuicRecovery {
 		for (p in lost) {
 			if (p.inFlight) {
 				bytesInFlight -= p.size;
-				if (p.timeSent > lastLossSent) {
+				// A probe of the path's MTU is lost for its size, not for congestion (RFC 9000 §14.4).
+				if (p.timeSent > lastLossSent && !p.mtuProbe) {
 					lastLossSent = p.timeSent;
 				}
 			}
@@ -308,6 +309,9 @@ final class QuicRecovery {
 				start = -1.0;
 			}
 			next = p.packetNumber + 1;
+			if (p.mtuProbe) {
+				continue;
+			}
 			if (p.ackEliciting && p.timeSent > __firstRttSampleTime) {
 				if (start < 0) {
 					start = p.timeSent;
