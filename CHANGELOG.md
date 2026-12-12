@@ -72,11 +72,12 @@ All notable changes to CrossByte will be documented in this file.
   hold everything sent after that until it closed: an acknowledgement of
   bytes already let go stopped its send buffer letting any more go. 2 GB
   sent with 1% of packets lost now holds under 4 MB, where it held all of it.
-- On Node, a header field holding bytes that are not UTF-8 (obs-text) threw
-  in the HPACK and QPACK decoders, failing its HTTP/2 or HTTP/3 request; it
-  now reads with U+FFFD in their place. So do a QUIC peer's close reason,
-  which threw out of the connection, and a TLS client's server name and
-  protocol names.
+- A header field holding bytes that are not UTF-8 (obs-text) threw in the
+  HPACK and QPACK decoders on Node, failing its HTTP/2 or HTTP/3 request,
+  and natively lost what followed them with some hxcpp versions; it now
+  reads with U+FFFD in their place on every target. So do a QUIC peer's
+  close reason, which threw out of the connection on Node, and a TLS
+  client's server name and protocol names.
 - A QUIC connection that had forgotten old packet numbers for room took a
   packet replayed from among them as new, and processed it again.
 

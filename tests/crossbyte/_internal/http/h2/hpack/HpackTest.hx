@@ -24,6 +24,15 @@ class HpackTest extends utest.Test {
 		Assert.equals(1, headers.length);
 		Assert.equals("x", headers[0].name);
 		Assert.isTrue(StringTools.endsWith(headers[0].value, "A"), 'read as ${headers[0].value}');
+		#if !neko
+		// Each malformed byte one U+FFFD, as the Encoding Standard reads them,
+		// on every target: natively by CrossByte's own decoder, not hxcpp's,
+		// one version of which dropped the rest of the string. (neko keeps
+		// the bytes as they are.)
+		Assert.equals("\u{FFFD}\u{FFFD}A", headers[0].value);
+		Assert.equals("\u{FFFD}\u{FFFD}A", crossbyte._internal.Utf8.lenientOf(Bytes.ofHex("ff8041"), 0, 3));
+		Assert.equals("ok", crossbyte._internal.Utf8.lenientOf(Bytes.ofString("ok"), 0, 2));
+		#end
 	}
 
 	public function testPrefixCodedIntegersMatchTheAppendixCExamples():Void {

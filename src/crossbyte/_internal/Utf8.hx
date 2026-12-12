@@ -301,6 +301,73 @@ class Utf8 {
 		#end
 	}
 
+	/**
+		`stringOf` for text a peer sent, which may hold any byte: a malformed
+		sequence reads as U+FFFD everywhere. Natively hxcpp's own reading of
+		one is not to be relied on (one version keeps what follows it, another
+		drops the rest of the string), so the bytes are checked first and
+		decoded here when they are not UTF-8; on the jvm the JDK replaces as
+		the other targets do.
+	**/
+	public static function lenientOf(bytes:Bytes, pos:Int, len:Int):String {
+		#if cpp
+		if (pos < 0 || len < 0 || len > bytes.length - pos) {
+			throw haxe.io.Error.OutsideBounds;
+		}
+		return __wellFormed(bytes, pos, len) ? bytes.getString(pos, len) : __decodeReplacing(bytes, pos, len, false);
+		#else
+		return stringOf(bytes, pos, len);
+		#end
+	}
+
+	#if cpp
+	/** Whether `len` bytes from `pos` are well-formed UTF-8, as `__decodeReplacing` reads it. **/
+	static function __wellFormed(bytes:Bytes, pos:Int, len:Int):Bool {
+		var i:Int = pos;
+		var end:Int = pos + len;
+		while (i < end) {
+			var lead:Int = bytes.get(i++);
+			if (lead < 0x80) {
+				continue;
+			}
+			var need:Int;
+			var low:Int = 0x80;
+			var high:Int = 0xBF;
+			if (lead >= 0xC2 && lead <= 0xDF) {
+				need = 1;
+			} else if (lead >= 0xE0 && lead <= 0xEF) {
+				need = 2;
+				if (lead == 0xE0) {
+					low = 0xA0;
+				} else if (lead == 0xED) {
+					high = 0x9F;
+				}
+			} else if (lead >= 0xF0 && lead <= 0xF4) {
+				need = 3;
+				if (lead == 0xF0) {
+					low = 0x90;
+				} else if (lead == 0xF4) {
+					high = 0x8F;
+				}
+			} else {
+				return false;
+			}
+			for (_ in 0...need) {
+				if (i >= end) {
+					return false;
+				}
+				var byte:Int = bytes.get(i++);
+				if (byte < low || byte > high) {
+					return false;
+				}
+				low = 0x80;
+				high = 0xBF;
+			}
+		}
+		return true;
+	}
+	#end
+
 	#if (php && !macro)
 	/**
 		PHP's own substring for well-formed UTF-8, which nearly all of it is,
@@ -497,7 +564,7 @@ class Utf8 {
 	}
 	#end
 
-	#if (eval || (php && !macro))
+	#if (eval || cpp || (php && !macro))
 	/**
 		UTF-8 decoded as the Encoding Standard decodes it: each maximal
 		subpart of a malformed sequence is one U+FFFD (or, `strict`, an

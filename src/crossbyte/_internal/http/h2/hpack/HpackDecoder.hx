@@ -240,7 +240,7 @@ class HpackDecoder {
 		and a malformed sequence as U+FFFD.
 	**/
 	private static function __text(bytes:Bytes):String {
-		return crossbyte._internal.Utf8.stringOf(bytes, 0, bytes.length);
+		return crossbyte._internal.Utf8.lenientOf(bytes, 0, bytes.length);
 	}
 }
 
