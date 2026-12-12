@@ -202,6 +202,20 @@ class QuicBufferTest extends utest.Test {
 		Assert.equals(0, buffer.buffered, "everything acknowledged is let go");
 	}
 
+	public function testABoundedRangeSetSaysWhereItForgot():Void {
+		var set:QuicRangeSet = new QuicRangeSet(4);
+		for (i in 0...4) {
+			set.add(i * 10, i * 10 + 5);
+		}
+		Assert.equals(-1.0, set.droppedBelow, "nothing dropped yet");
+		set.add(40, 45);
+		Assert.equals(4, set.count);
+		Assert.equals(10.0, set.min());
+		Assert.equals(10.0, set.droppedBelow, "everything below 10 forgotten");
+		set.add(100, 101);
+		Assert.equals(20.0, set.droppedBelow);
+	}
+
 	public function testASentLogHoldsWhatAMapOfPacketNumbersWould():Void {
 		for (seed in 1...21) {
 			__seed = seed;
@@ -214,6 +228,11 @@ class QuicBufferTest extends utest.Test {
 			for (_ in 0...600) {
 				switch (random(4)) {
 					case 0 | 1:
+						if (random(8) == 0) {
+							// A number left out: a hole from the start.
+							log.skip(next);
+							next++;
+						}
 						var p:QuicSentPacket = new QuicSentPacket();
 						p.reset(next, 0.0);
 						log.push(p);

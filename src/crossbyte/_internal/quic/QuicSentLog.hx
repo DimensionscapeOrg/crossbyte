@@ -32,6 +32,22 @@ final class QuicSentLog {
 		count++;
 	}
 
+	/** Leaves a hole for `packetNumber`, the next, which is never sent. **/
+	public function skip(packetNumber:Float):Void {
+		if (count == 0) {
+			// Nothing before it: the next push starts past it.
+			return;
+		}
+		if (packetNumber != first + count) {
+			throw "a packet number out of turn";
+		}
+		if (count == __ring.length) {
+			__grow();
+		}
+		__ring[(__head + count) & (__ring.length - 1)] = null;
+		count++;
+	}
+
 	/** The packet in slot `i`, null in a hole. **/
 	public inline function at(i:Int):Null<QuicSentPacket> {
 		return __ring[(__head + i) & (__ring.length - 1)];

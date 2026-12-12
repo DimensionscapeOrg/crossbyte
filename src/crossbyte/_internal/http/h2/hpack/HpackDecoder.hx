@@ -235,28 +235,12 @@ class HpackDecoder {
 		`Bytes.toString` stops at the first NUL, so a field holding one would
 		arrive as the part before it: the NUL that makes the field malformed
 		(RFC 9113, 8.2.1) would never be seen, and neither would the rest of
-		the value.
+		the value. And on JavaScript it throws on a malformed sequence, which a
+		peer's field may hold (obs-text): `Utf8.stringOf` reads every byte,
+		and a malformed sequence as U+FFFD.
 	**/
 	private static function __text(bytes:Bytes):String {
-		#if (js || hl)
-		var text:Null<StringBuf> = null;
-		var start:Int = 0;
-		for (i in 0...bytes.length) {
-			if (bytes.get(i) == 0) {
-				if (text == null) {
-					text = new StringBuf();
-				}
-				text.add(bytes.getString(start, i - start));
-				text.addChar(0);
-				start = i + 1;
-			}
-		}
-		if (text != null) {
-			text.add(bytes.getString(start, bytes.length - start));
-			return text.toString();
-		}
-		#end
-		return bytes.toString();
+		return crossbyte._internal.Utf8.stringOf(bytes, 0, bytes.length);
 	}
 }
 

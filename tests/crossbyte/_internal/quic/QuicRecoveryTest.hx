@@ -371,6 +371,37 @@ class QuicRecoveryTest extends utest.Test {
 		Assert.floatEquals(before * QuicCongestion.BETA, r.congestion.window);
 	}
 
+	public function testAnAckOfAPacketNumberLeftOutIsALie():Void {
+		var r:QuicRecovery = recovery();
+		for (pn in 0...5) {
+			sendOne(r, pn, 1.0 + pn * 0.001);
+		}
+		r.skip(2, 5);
+		for (pn in 6...10) {
+			sendOne(r, pn, 1.0 + pn * 0.001);
+		}
+		Assert.equals(10, r.sent[2].count, "a hole where 5 would be");
+		Assert.isFalse(r.onAckReceived(2, ack([9, 0]), 0.0, 10, 1.05), "5 was never sent");
+		Assert.isTrue(r.onAckReceived(2, ack([9, 6, 4, 0]), 0.0, 10, 1.05));
+		Assert.equals(0, r.bytesInFlight);
+		Assert.equals(0, r.sent[2].count);
+	}
+
+	public function testAPacketNumberLeftOutDoesNotBreakARunOfLosses():Void {
+		var r:QuicRecovery = recovery();
+		sendOne(r, 0, 1.0);
+		r.onAckReceived(2, ack([0, 0]), 0.0, 1, 1.1);
+		for (pn in 1...11) {
+			sendOne(r, pn, 1.1 + pn * 0.1);
+		}
+		r.skip(2, 11);
+		for (pn in 12...23) {
+			sendOne(r, pn, 1.1 + (pn - 1) * 0.1);
+		}
+		r.onAckReceived(2, ack([22, 22]), 0.0, 23, 3.4);
+		Assert.equals(r.congestion.minimumWindow() + MDS, r.congestion.window, "persistent congestion, across the hole");
+	}
+
 	public function testALostMtuProbeIsNoCongestion():Void {
 		var r:QuicRecovery = recovery();
 		var lost:Array<Float> = [];

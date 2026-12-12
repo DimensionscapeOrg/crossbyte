@@ -369,6 +369,7 @@ class TestSuites {
 		runner.addCase(new crossbyte._internal.quic.tls.QuicTlsKeyScheduleTest());
 		runner.addCase(new crossbyte._internal.quic.tls.QuicTlsHandshakeTest());
 		runner.addCase(new crossbyte._internal.quic.QuicConnectionTest());
+		runner.addCase(new crossbyte._internal.quic.QuicFuzzTest());
 		runner.addCase(new crossbyte._internal.quic.QuicEndpointTest());
 		runner.addCase(new crossbyte._internal.http.h3.H3ConnectionTest());
 		#end

@@ -493,6 +493,101 @@ class QuicConnectionTest extends utest.Test {
 		Assert.equals("ping", got[0]);
 	}
 
+	public function testAReceiverThatOnlyAcknowledgesHearsWhichArrived():Void {
+		if (!ready()) {
+			return;
+		}
+		// Windows too large to need raising, so the client sends nothing but
+		// acknowledgements: no window update for its ACKs to ride along with.
+		var config:QuicConnectionConfig = new QuicConnectionConfig();
+		config.initialMaxData = 16777216.0;
+		config.initialMaxStreamDataBidiLocal = 16777216.0;
+		var n:QuicNetwork = network(config, null, 31);
+		n.lossRate = 0.03;
+		// Enough packets for more gaps than the client keeps ranges for.
+		var reply:Bytes = pattern(2000000, 8);
+		n.onServer = (server) -> server.onStream = (s) -> s.onReadable = (stream) -> {
+			stream.readAll();
+			if (stream.finished && stream.canWrite) {
+				stream.write(reply);
+				stream.finish();
+			}
+		};
+		Assert.isTrue(n.run(() -> confirmed(n), 10.0));
+		var result:Array<Bytes> = [];
+		exchange(n.client, Bytes.ofString("get"), result);
+		Assert.isTrue(n.run(() -> result.length == 1, 60.0), 'stalled at ${n.now}');
+		Assert.equals(0, reply.compare(result[0]));
+		// The client sent little but acknowledgements, and still the server
+		// told it which of those arrived: it reports only what is recent.
+		var floor:Float = @:privateAccess n.client.__receivedFloor[2];
+		Assert.isTrue(floor > 1000, 'reported from packet $floor on');
+		Assert.equals(-1.0, @:privateAccess n.client.__received[2].droppedBelow, "never had to forget ranges for room");
+	}
+
+	public function testAPeerAcknowledgingAPacketNumberLeftOutIsRefused():Void {
+		if (!ready()) {
+			return;
+		}
+		var n:QuicNetwork = network();
+		n.onServer = echo;
+		Assert.isTrue(n.run(() -> confirmed(n), 5.0));
+		var data:Bytes = pattern(2000000, 6);
+		var result:Array<Bytes> = [];
+		exchange(n.client, data, result);
+		Assert.isTrue(n.run(() -> result.length == 1, 30.0));
+		Assert.equals(0, data.compare(result[0]), "numbers left out cost an honest peer nothing");
+		var skipped:Array<Float> = @:privateAccess n.client.recovery.__skipped;
+		Assert.isTrue(skipped.length > 0, "some were left out");
+		// The server claims one it never had, as a peer inflating its ACKs would.
+		@:privateAccess n.server.__received[2].add(skipped[skipped.length - 1], skipped[skipped.length - 1] + 1);
+		@:privateAccess n.server.__ackPending[2] = true;
+		Assert.isTrue(n.run(() -> n.client.state >= QuicConnection.CLOSING, 5.0));
+		Assert.equals(QuicTransportError.PROTOCOL_VIOLATION, n.client.closeCode);
+	}
+
+	public function testAReplayedPacketIsNotProcessedTwice():Void {
+		if (!ready()) {
+			return;
+		}
+		var config:QuicConnectionConfig = new QuicConnectionConfig();
+		config.maxDatagramFrameSize = 1200.0;
+		var n:QuicNetwork = network(config, config, 41);
+		var got:Array<String> = [];
+		n.client.onDatagram = (d) -> got.push(d.toString());
+		var capture:Bool = false;
+		var captured:Null<Bytes> = null;
+		n.drop = (toServer, index, data) -> {
+			if (capture && !toServer) {
+				captured = data.sub(0, data.length);
+				capture = false;
+			}
+			return false;
+		};
+		Assert.isTrue(n.run(() -> confirmed(n), 5.0));
+		Assert.isTrue(n.run(() -> n.client.pathMtu.size == 1452 && n.server.pathMtu.size == 1452, 5.0));
+		capture = true;
+		n.server.sendDatagram(Bytes.ofString("once"));
+		Assert.isTrue(n.run(() -> got.length == 1, 5.0));
+		Assert.notNull(captured);
+		// Then 60 packets to the client with a gap after each, and the server
+		// told nothing: more gaps than the client keeps ranges for, so the
+		// one captured falls below them.
+		n.drop = (toServer, index, data) -> toServer || index % 2 == 0;
+		for (i in 0...120) {
+			n.server.sendDatagram(Bytes.ofString("x"));
+			n.run(() -> false, 0.002);
+		}
+		// What is still on its way arrives first.
+		n.run(() -> false, 0.1);
+		Assert.isTrue(@:privateAccess n.client.__received[2].droppedBelow > 0, "ranges were dropped");
+		var before:Int = got.length;
+		n.inject(captured, false);
+		n.run(() -> false, 0.05);
+		Assert.equals(before, got.length, "the replay was dropped");
+		Assert.equals(1, got.filter(d -> d == "once").length);
+	}
+
 	public function testADatagramIsAsLargeAsAPacketCarries():Void {
 		if (!ready()) {
 			return;

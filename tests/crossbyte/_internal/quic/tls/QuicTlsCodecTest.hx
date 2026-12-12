@@ -99,6 +99,26 @@ class QuicTlsCodecTest extends utest.Test {
 
 	// ----------------------------------------------------------- the hellos
 
+	public function testAServerNameThatIsNotUtf8IsReadAnyway():Void {
+		var hello:TlsClientHello = new TlsClientHello();
+		hello.random = Bytes.alloc(32);
+		hello.cipherSuites = [0x1301];
+		hello.serverName = "qzqzqz";
+		hello.alpn = ["qzqzqy"];
+		hello.groups = [TlsNamedGroup.X25519];
+		hello.signatureSchemes = [0x0403];
+		hello.versions = [0x0304];
+		hello.keyShares = [{group: TlsNamedGroup.X25519, key: Bytes.alloc(32)}];
+		var hex:String = hello.encode().toHex();
+		// The name and the protocol's bytes made into ones UTF-8 has no reading for.
+		hex = StringTools.replace(hex, Bytes.ofString("qzqzqz").toHex(), "fffec08041ff");
+		hex = StringTools.replace(hex, Bytes.ofString("qzqzqy").toHex(), "c0c1f5f6f7f8");
+		var message:Bytes = Bytes.ofHex(hex);
+		var back:TlsClientHello = TlsClientHello.decode(message, 4, message.length - 4);
+		Assert.notNull(back.serverName);
+		Assert.equals(1, back.alpn.length);
+	}
+
 	public function testAClientHelloRoundTrips():Void {
 		var hello:TlsClientHello = new TlsClientHello();
 		hello.random = Bytes.ofHex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");

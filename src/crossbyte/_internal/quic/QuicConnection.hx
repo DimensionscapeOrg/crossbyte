@@ -39,6 +39,16 @@ class QuicConnection {
 	/** A packet number space's received numbers are kept as at most this many ranges. **/
 	static inline var MAX_ACK_RANGES:Int = 32;
 
+	/** Packets of acknowledgements alone sent before one carries a PING as well. **/
+	static inline var ACK_ONLY_BEFORE_PING:Int = 20;
+
+	/**
+		The least 1-RTT packets between two packet numbers left out; up to
+		1,020 more, at random. Each leaves a gap in the peer's ACK ranges, so
+		not so often that a fast sender fills them with gaps.
+	**/
+	static inline var SKIP_MIN:Int = 256;
+
 	/** CRYPTO data held out of order past what TLS has read, before it is CRYPTO_BUFFER_EXCEEDED. **/
 	static inline var MAX_CRYPTO_BUFFER:Int = 65536;
 
@@ -254,6 +264,10 @@ class QuicConnection {
 	@:noCompletion private var __open:Int = 0;
 	// Whether the packet being built is a probe of the path's MTU.
 	@:noCompletion private var __mtuProbing:Bool = false;
+	// 1-RTT packets sent in a row that were only acknowledgements.
+	@:noCompletion private var __ackOnlyInARow:Int = 0;
+	// The next 1-RTT packet number to leave out.
+	@:noCompletion private var __skipAt:Float = SKIP_MIN;
 	@:noCompletion private var __closeFramePending:Bool = false;
 	@:noCompletion private var __closedReported:Bool = false;
 	@:noCompletion private var __now:Float = 0.0;
@@ -817,6 +831,11 @@ class QuicConnection {
 			__migrate(now);
 		}
 		__received[space].add(pn, pn + 1);
+		if (__received[space].droppedBelow > __receivedFloor[space]) {
+			// Ranges dropped for room count as processed: anything below what
+			// is kept is a duplicate now, as it must be (RFC 9000 §12.3).
+			__receivedFloor[space] = __received[space].droppedBelow;
+		}
 		if (wasLargest) {
 			__largestReceivedTime[space] = now;
 		}
@@ -907,7 +926,8 @@ class QuicConnection {
 			case QuicFrameType.CONNECTION_CLOSE:
 				closeCode = f.errorCode;
 				closeApplication = f.application;
-				closeReason = __reader.bytes.getString(f.dataOffset, f.dataLength);
+				// Meant to be UTF-8, and not always: a malformed sequence reads as U+FFFD.
+				closeReason = crossbyte._internal.Utf8.stringOf(__reader.bytes, f.dataOffset, f.dataLength);
 				closedByPeer = true;
 				__enterDraining(now);
 			case QuicFrameType.HANDSHAKE_DONE:
@@ -1806,6 +1826,14 @@ class QuicConnection {
 		var key:QuicPacketKey = __writeKey[space];
 		var hp:QuicHeaderProtection = __writeHp[space];
 		var pn:Float = __nextPn[space];
+		if (space == APPLICATION && pn >= __skipAt && !closeOnly) {
+			// Now and then a number is left out, so that a peer acknowledging
+			// it is caught acknowledging what it never received.
+			recovery.skip(APPLICATION, pn);
+			pn += 1;
+			__nextPn[space] = pn;
+			__skipAt = pn + SKIP_MIN + (__random(1).get(0) << 2);
+		}
 		var pnLength:Int = QuicPacketNumber.encodedLength(pn, recovery.largestAcked[space]);
 		if (pnLength < 2) {
 			pnLength = 2;
@@ -1855,6 +1883,19 @@ class QuicConnection {
 			}
 			if (probe && eliciting) {
 				__probes[space]--;
+			}
+			if (space == APPLICATION) {
+				if (eliciting) {
+					__ackOnlyInARow = 0;
+				} else if (w.position > payloadStart && ++__ackOnlyInARow >= ACK_ONLY_BEFORE_PING && w.remaining > 0) {
+					// Nothing acknowledges a packet that only acknowledges: a
+					// PING now and then has the peer say which of these it has,
+					// so they need not be reported again (RFC 9000 §13.2.4).
+					QuicFrameWriter.ping(w);
+					packet.addKind(QuicSentFrame.PING);
+					eliciting = true;
+					__ackOnlyInARow = 0;
+				}
 			}
 		}
 		if (w.position == payloadStart) {
