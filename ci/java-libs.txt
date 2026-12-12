@@ -1,0 +1,12 @@
+# The Java libraries the jvm suite builds with: a name (the file it is saved
+# as, export/java-libs/<name>.jar, which ci/jvm-tests.hxml names with
+# --java-lib), its Maven coordinates, and the SHA-256 of the jar. Fetched
+# from Maven Central by `node ci/java-libs.js`, which refuses a jar whose hash
+# is not the one here.
+#
+# - sqlite-jdbc: SQLite on the jvm (JvmSQLiteConnection), the xerial driver,
+#   which carries SQLite built for each platform inside the jar. Its classes
+#   are Java 8's, so the suite runs on Java 8 and 17 alike. The hash is the
+#   one of the jar Maven Central serves, whose SHA-1 there
+#   (b74a59de3ae1dbab7c550fe7c46099980261a676) it was checked against.
+sqlite-jdbc  org.xerial:sqlite-jdbc:3.54.1.0  f8dce420a6016278497f4f0560f65602b9db858de141b541cf91a4644ebe4639

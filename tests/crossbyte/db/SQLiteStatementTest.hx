@@ -1,6 +1,6 @@
 package crossbyte.db;
 
-#if (cpp || php)
+#if (cpp || php || jvm)
 import crossbyte.db.sql.SQLResult;
 import crossbyte.db.sql.sqlite.SQLiteConnection;
 import crossbyte.db.sql.sqlite.SQLiteMode;
@@ -10,8 +10,9 @@ import utest.Assert;
 
 /**
  * SQLite through the driver on every target where it opens a database:
- * natively and on PHP. What runs only natively (the asynchronous
- * connection, `cancel()`, bound parameters) is in `SQLiteNativeTest`.
+ * natively, on the jvm and on PHP. What runs natively and on the jvm only
+ * (the asynchronous connection, `cancel()`, bound parameters) is in
+ * `SQLiteNativeTest`.
  */
 @:access(crossbyte.db.sql.sqlite.SQLiteConnection)
 class SQLiteStatementTest extends utest.Test {

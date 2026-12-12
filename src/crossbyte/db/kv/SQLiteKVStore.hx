@@ -18,8 +18,8 @@ import crossbyte.errors.IllegalOperationError;
 import haxe.io.Bytes;
 
 /**
-	A `KVStore` in an SQLite database, natively and on PHP, where
-	`SQLiteConnection` opens one: a server's records on its own disk.
+	A `KVStore` in an SQLite database, natively, on the jvm and on PHP,
+	where `SQLiteConnection` opens one: a server's records on its own disk.
 
 	```haxe
 	import crossbyte.db.kv.SQLiteKVStore;

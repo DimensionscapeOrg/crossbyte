@@ -6,10 +6,10 @@ import utest.Assert;
 
 /**
 	Argon2id held to fixed hashes wherever it runs: natively and on PHP
-	through libsodium, on Node through `crypto.argon2` (OpenSSL's). The hashes
-	below were made by Node's and checked by PHP's, so a password hashed on
-	any of the three verifies on the others, and `derive` gives the same tag
-	on each.
+	through libsodium, on Node through `crypto.argon2` (OpenSSL's), and on the
+	jvm through CrossByte's own. The hashes below were made by Node's and
+	checked by PHP's, so a password hashed on any of the four verifies on the
+	others, and `derive` gives the same tag on each.
 **/
 class Argon2idVectorsTest extends utest.Test {
 	private static inline final PASSWORD:String = "correct horse battery staple";
@@ -34,9 +34,9 @@ class Argon2idVectorsTest extends utest.Test {
 	/** Two lanes, which libsodium never writes but verifies. **/
 	private static inline final TWO_LANES:String = "$argon2id$v=19$m=32,t=2,p=2$Y3Jvc3NieXRlLXNhbHQxNg$2N3Z9iys1Ccw3svY0j6llFsruYg3wlnZ4lcMzHe534Y";
 
-	/** Whether Argon2id is here: always natively and on PHP, on Node from 24.7. **/
+	/** Whether Argon2id is here: always natively, on the jvm and on PHP, on Node from 24.7. **/
 	private static function here():Bool {
-		#if (cpp || php)
+		#if (cpp || php || jvm)
 		return true;
 		#elseif nodejs
 		return Argon2id.isSupported;

@@ -285,6 +285,17 @@ jobs:
       - name: Install Haxe libraries
         uses: ./.github/actions/haxelibs
 
+      # sqlite-jdbc, which the suite's SQLite cases run on: from the cache,
+      # else from Maven Central, checked against ci/java-libs.txt either way.
+      - name: Cache Java libraries
+        uses: actions/cache@v4
+        with:
+          path: export/java-libs
+          key: java-libs-${{ hashFiles('ci/java-libs.txt') }}
+
+      - name: Fetch Java libraries
+        run: node ci/java-libs.js
+
       - name: Build jvm smoke suite
         run: haxe ci/jvm-smoke.hxml
 

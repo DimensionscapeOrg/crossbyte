@@ -1,6 +1,6 @@
 package crossbyte.db;
 
-#if cpp
+#if (cpp || jvm)
 import crossbyte.db.sql.sqlite.SQLiteConnection;
 import crossbyte.db.sql.sqlite.SQLiteMode;
 import crossbyte.db.sql.sqlite.SQLiteStatement;

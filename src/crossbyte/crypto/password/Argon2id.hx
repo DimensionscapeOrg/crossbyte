@@ -17,11 +17,16 @@ import crossbyte.crypto._internal.NativeSodium;
 import crossbyte.crypto._internal.SodiumGlue;
 #end
 #if nodejs
-import haxe.crypto.BaseCode;
 import crossbyte.Completer;
+#end
+#if (nodejs || jvm)
+import haxe.crypto.BaseCode;
 import crossbyte.crypto.ConstantTime;
 import crossbyte.crypto.SecureRandom;
 import crossbyte.utils.IntParse;
+#end
+#if jvm
+import crossbyte.crypto.password._internal.Argon2;
 #end
 
 /**
@@ -34,10 +39,11 @@ import crossbyte.utils.IntParse;
  *
  * Prefer this over `BCrypt` for new designs. Available on native `cpp` targets
  * through the statically linked libsodium, on PHP through its sodium extension
- * (libsodium too; `extension=sodium` in `php.ini`), and on Node 24.7 and later
- * through Node's own `crypto.argon2`, with hashes interchangeable among the
- * three: a password set through a PHP account service verifies on a native game
- * server. Every method throws an `IllegalOperationError` where none exists,
+ * (libsodium too; `extension=sodium` in `php.ini`), on Node 24.7 and later
+ * through Node's own `crypto.argon2`, and on the jvm through CrossByte's own
+ * (the JDK has none), with hashes interchangeable among the four: a password
+ * set through a PHP account service verifies on a native or jvm game server.
+ * The jvm's takes about twice as long as libsodium's. Every method throws an `IllegalOperationError` where none exists,
  * naming the target, on Node the version, and on PHP the missing extension;
  * check `isSupported` first.
  *
@@ -111,7 +117,7 @@ class Argon2id {
 		#elseif php
 		return PhpSodiumStatus.error("Argon2id");
 		#else
-		return new IllegalOperationError("Argon2id is only available natively (cpp), on PHP with its sodium extension and on Node 24.7 or later, not on "
+		return new IllegalOperationError("Argon2id is only available natively (cpp), on the jvm, on PHP with its sodium extension and on Node 24.7 or later, not on "
 			+ NativeOnly.TARGET + ".");
 		#end
 	}
@@ -122,7 +128,8 @@ class Argon2id {
 
 	/**
 	 * Whether an Argon2id backend is available: libsodium on native
-	 * targets, the sodium extension on PHP, `crypto.argon2` on Node.
+	 * targets, the sodium extension on PHP, `crypto.argon2` on Node, and
+	 * CrossByte's own on the jvm.
 	 */
 	public static var isSupported(get, never):Bool;
 
@@ -133,6 +140,8 @@ class Argon2id {
 		return __nodeHasArgon2();
 		#elseif php
 		return PhpSodiumStatus.loaded();
+		#elseif jvm
+		return true;
 		#else
 		return false;
 		#end
@@ -190,6 +199,13 @@ class Argon2id {
 		var salt:Bytes = SecureRandom.getSecureRandomBytes(SALT_BYTES);
 		var passwordBytes = Bytes.ofString(password);
 		var tag:Bytes = __nodeCompute(passwordBytes, salt, STR_HASH_BYTES, opslimit, memlimit >> 10, 1);
+		passwordBytes.fill(0, passwordBytes.length, 0);
+		return __encode(memlimit >> 10, opslimit, 1, salt, tag);
+		#elseif jvm
+		// As libsodium's crypto_pwhash_str: one lane, a 16-byte salt, a 32-byte tag.
+		var salt:Bytes = SecureRandom.getSecureRandomBytes(SALT_BYTES);
+		var passwordBytes = Bytes.ofString(password);
+		var tag:Bytes = Argon2.compute(passwordBytes, salt, STR_HASH_BYTES, opslimit, memlimit >> 10, 1);
 		passwordBytes.fill(0, passwordBytes.length, 0);
 		return __encode(memlimit >> 10, opslimit, 1, salt, tag);
 		#else
@@ -250,6 +266,26 @@ class Argon2id {
 		}
 		passwordBytes.fill(0, passwordBytes.length, 0);
 		return tag != null && ConstantTime.equals(tag, parsed.hash);
+		#elseif jvm
+		if (hashStr == null || password == null || hashStr.length >= STR_BYTES) {
+			return false;
+		}
+
+		var parsed:Null<PhcHash> = __decode(hashStr);
+		if (parsed == null) {
+			return false;
+		}
+
+		var passwordBytes = Bytes.ofString(password);
+		var tag:Null<Bytes> = null;
+		try {
+			tag = Argon2.compute(passwordBytes, parsed.salt, parsed.hash.length, parsed.passes, parsed.memoryKiB, parsed.lanes);
+		} catch (_:Dynamic) {
+			// Memory the jvm cannot have: a hash libsodium would refuse to
+			// verify as well.
+		}
+		passwordBytes.fill(0, passwordBytes.length, 0);
+		return tag != null && ConstantTime.equals(tag, parsed.hash);
 		#else
 		throw __unavailable();
 		#end
@@ -276,8 +312,10 @@ class Argon2id {
 		} catch (_:Dynamic) {
 			return true;
 		}
-		#elseif nodejs
+		#elseif (nodejs || jvm)
+		#if nodejs
 		__requireNode();
+		#end
 		// What libsodium compares: the passes and the memory in KiB.
 		var parsed:Null<PhcHash> = __decode(hashStr);
 		return parsed == null || parsed.passes != opslimit || parsed.memoryKiB != (memlimit >> 10);
@@ -327,6 +365,11 @@ class Argon2id {
 		__requireNode();
 		var passwordBytes = Bytes.ofString(password);
 		var out:Bytes = __nodeCompute(passwordBytes, salt, length, opslimit, memlimit >> 10, 1);
+		passwordBytes.fill(0, passwordBytes.length, 0);
+		return out;
+		#elseif jvm
+		var passwordBytes = Bytes.ofString(password);
+		var out:Bytes = Argon2.compute(passwordBytes, salt, length, opslimit, memlimit >> 10, 1);
 		passwordBytes.fill(0, passwordBytes.length, 0);
 		return out;
 		#else
@@ -453,7 +496,7 @@ class Argon2id {
 	}
 	#end
 
-	#if nodejs
+	#if (nodejs || jvm)
 	// libsodium's crypto_pwhash_str writes a 32-byte hash.
 	@:noCompletion private static inline final STR_HASH_BYTES:Int = 32;
 	// ARGON2_MIN_SALT_LENGTH and ARGON2_MIN_OUTLEN, the least libsodium accepts.
@@ -461,6 +504,9 @@ class Argon2id {
 	@:noCompletion private static inline final MIN_HASH_BYTES:Int = 16;
 	@:noCompletion private static inline final PHC_PREFIX:String = "$argon2id$v=19$m=";
 	@:noCompletion private static final __base64:BaseCode = new BaseCode(Bytes.ofString("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"));
+	#end
+
+	#if nodejs
 
 	@:noCompletion private static function __nodeCrypto():Dynamic {
 		return js.Lib.require("crypto");
@@ -515,6 +561,9 @@ class Argon2id {
 		});
 	}
 
+	#end
+
+	#if (nodejs || jvm)
 	/**
 	 * The PHC string libsodium writes: `$argon2id$v=19$m=<KiB>,t=<passes>,p=<lanes>$`
 	 * and the salt and hash in standard base64 without padding.
@@ -583,7 +632,7 @@ class Argon2id {
 	#end
 }
 
-#if nodejs
+#if (nodejs || jvm)
 /** A PHC string's parts, as `__decode` reads them. **/
 @:structInit
 private final class PhcHash {

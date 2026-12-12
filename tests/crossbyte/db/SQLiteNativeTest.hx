@@ -1,6 +1,6 @@
 package crossbyte.db;
 
-#if cpp
+#if (cpp || jvm)
 import crossbyte.db.sql.sqlite.SQLiteConnection;
 import crossbyte.db.sql.sqlite.SQLiteMode;
 import crossbyte.db.sql.sqlite.SQLiteStatement;
@@ -15,7 +15,7 @@ import sys.FileSystem;
 import utest.Assert;
 
 /**
- * SQLite through the driver, natively, where the driver can open one.
+ * SQLite through the driver, natively and on the jvm, where the driver can open one.
  */
 class SQLiteNativeTest extends utest.Test {
 	private var __paths:Array<String> = [];
@@ -1424,14 +1424,18 @@ class SQLiteNativeTest extends utest.Test {
 			var limit:Float = haxe.Timer.stamp() + 5;
 
 			while (!going() && haxe.Timer.stamp() < limit) {
+				#if cpp
 				cpp.vm.Gc.safePoint();
+				#end
 			}
 
 			// A few nanoseconds each.
 			var delay:Int = (round % 50) * 100;
 
 			for (i in 0...delay) {
+				#if cpp
 				cpp.vm.Gc.safePoint();
+				#end
 			}
 
 			cancel();
@@ -1618,14 +1622,18 @@ class SQLiteNativeTest extends utest.Test {
 			// Letting the collector stop this thread as it spins: a
 			// collection the worker starts waits for every thread.
 			while (!queue.closing && haxe.Timer.stamp() < limit) {
+				#if cpp
 				cpp.vm.Gc.safePoint();
+				#end
 			}
 
 			// A few nanoseconds each.
 			var delay:Int = (Std.int(round / 3) % 100) * 20;
 
 			for (i in 0...delay) {
+				#if cpp
 				cpp.vm.Gc.safePoint();
+				#end
 			}
 
 			// Which side of the worker's last pass this asks on.

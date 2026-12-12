@@ -117,8 +117,10 @@ class SQLiteStatement extends EventDispatcher {
 		still being prepared is stopped within a thousand steps of SQLite's
 		virtual machine, or at its next step when its first ends sooner:
 		SQLite clears an interrupt that lands as a statement starts, and it
-		would run on. On targets other than cpp work already running is not
-		interrupted, and finishes first.
+		would run on. On the jvm one SQLite has not yet started runs its first
+		step to its end and is stopped at its next. On targets other than cpp
+		and the jvm work already running is not interrupted, and finishes
+		first.
 	**/
 	public function cancel():Void {
 		if (!__executing) {
@@ -290,8 +292,9 @@ class SQLiteStatement extends EventDispatcher {
 		rows the statement changed, for one that returns no rows; nothing is
 		queued, and no `SQLEvent.RESULT` is dispatched.
 
-		Natively, on a synchronous connection only: an asynchronous one runs
-		its statements on its worker, where `each` cannot be called.
+		Natively and on the jvm, on a synchronous connection only: an
+		asynchronous one runs its statements on its worker, where `each`
+		cannot be called.
 
 		The same SELECT of 20,000 rows of 8 columns takes 199-330 ns a row
 		this way, and 539-775 ns a row as objects read by name.
@@ -313,8 +316,8 @@ class SQLiteStatement extends EventDispatcher {
 			throw new IllegalOperationError("SQLiteStatement.executeEach needs a synchronous connection: an asynchronous one runs statements on its worker.");
 		}
 
-		#if cpp
-		var native:crossbyte.db.sql.sqlite._internal.NativeSQLiteConnection = connection.__native;
+		#if (cpp || jvm)
+		var native = connection.__native;
 
 		if (native == null) {
 			throw new IllegalOperationError("SQLiteStatement.executeEach reads SQLite's own native connection, which this one is not.");
@@ -359,7 +362,7 @@ class SQLiteStatement extends EventDispatcher {
 		__rowId = __rowIdNow();
 		return changed;
 		#else
-		throw new IllegalOperationError("SQLiteStatement.executeEach needs the native target, where SQLite is.");
+		throw new IllegalOperationError("SQLiteStatement.executeEach needs the native target or the jvm, where SQLite is.");
 		#end
 	}
 

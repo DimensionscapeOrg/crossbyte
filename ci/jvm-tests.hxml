@@ -4,6 +4,9 @@
 -lib utest
 # CrossByte's fix to std IntMap, which extraParams.hxml applies for -lib crossbyte.
 --macro crossbyte._internal.macro.StdOverrides.use()
+# SQLite's JDBC driver, fetched by `node ci/java-libs.js`: Haxe copies it to
+# export/jvm/lib and names it in the jar's manifest, so `java -jar` finds it.
+--java-lib export/java-libs/sqlite-jdbc.jar
 -main JvmTestMain
 --jvm export/jvm/CrossByteTests.jar
 --macro crossbyte.test.SuiteCoverage.check()

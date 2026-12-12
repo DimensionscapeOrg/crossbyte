@@ -240,13 +240,16 @@ class TestSuites {
 		// Answers no MySQL server sends: counts and lengths a hostile one, or
 		// whoever answers in its place, can put in a packet.
 		runner.addCase(new crossbyte.db.MySQLNativeHostileTest());
-		// SQLite opens natively and on PHP, where PhpTestMain runs this too.
+		#end
+		#if (cpp || jvm)
+		// SQLite opens natively, on the jvm through sqlite-jdbc (ci/jvm-tests.hxml
+		// puts it on the class path), and on PHP, where PhpTestMain runs this too.
 		runner.addCase(new crossbyte.db.SQLiteStatementTest());
 		// SchemaMigrator.sqlite() on a real database; on PHP too.
 		runner.addCase(new crossbyte.db.SchemaMigratorPresetTest());
 		// The key/value store in SQLite; on PHP too.
 		runner.addCase(new crossbyte.db.kv.SQLiteKVStoreTest());
-		// What only the native driver has: the worker, cancel(), bound values.
+		// What the native driver and the jvm's have: the worker, cancel(), bound values.
 		runner.addCase(new crossbyte.db.SQLiteNativeTest());
 		// Red team: a datagram stored as a blob from its listener.
 		runner.addCase(new crossbyte.db.SQLiteArrivalTest());
@@ -255,9 +258,14 @@ class TestSuites {
 		runner.addCase(new crossbyte._internal.AnonBuilderTest());
 		// Rows read by column, Postgres's result block, statement templates.
 		runner.addCase(new crossbyte.db.SQLRowTest());
-		#if cpp
+		#if (cpp || jvm)
 		// SQLite statements prepared once, their values bound, rows read by column.
 		runner.addCase(new crossbyte.db.SQLiteBindingTest());
+		#end
+		#if jvm
+		// What the jvm's SQLite driver does for itself: where a statement ends,
+		// and SQLite's failures worded as the native driver words them.
+		runner.addCase(new crossbyte.db.SQLiteJvmTest());
 		#end
 		// The MongoDB driver's public types, decided at compile time.
 		runner.addCase(new crossbyte.db.mongodb.MongoApiTest());

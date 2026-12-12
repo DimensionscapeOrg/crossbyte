@@ -1,6 +1,6 @@
 package crossbyte.db;
 
-#if cpp
+#if (cpp || jvm)
 import crossbyte.db.sql.SQLRow;
 import crossbyte.db.sql.SQLValue;
 import crossbyte.db.sql.sqlite.SQLiteConnection;
@@ -184,6 +184,9 @@ class SQLiteBindingTest extends utest.Test {
 		sys.FileSystem.deleteFile(path);
 	}
 
+	// Natively only: on the jvm sqlite-jdbc does not close a connection the
+	// collector takes, and one let go stays open until the process ends.
+	#if cpp
 	/**
 		A connection let go without `close()` is closed when the collector
 		takes it, statements kept or not: with one kept, SQLite refuses a plain
@@ -272,6 +275,7 @@ class SQLiteBindingTest extends utest.Test {
 	private static function __gone(weak:cpp.vm.WeakRef<SQLiteConnection>):Bool {
 		return weak.get() == null;
 	}
+	#end
 
 	public function testExecuteEachReadsEveryColumnByIndex():Void {
 		var connection:SQLiteConnection = __open();
@@ -389,6 +393,110 @@ class SQLiteBindingTest extends utest.Test {
 		Assert.isTrue(Std.isOfType(schema.tables[0], crossbyte.db.sql.sqlite.SQLiteConnection.SQLTableSchema));
 		Assert.isTrue(Std.isOfType(schema.tables[0].columns[0], crossbyte.db.sql.sqlite.SQLiteConnection.SQLColumnSchema));
 		Assert.isTrue(Std.isOfType(connection.walCheckpoint(), crossbyte.db.sql.sqlite.SQLiteConnection.WalCheckpointResult));
+		connection.close();
+	}
+
+	/**
+		A text holding a second statement is refused before either runs, as
+		SQLite's own prepare leaves the second as its tail: on the jvm too,
+		where the driver would run the first and drop the rest.
+	**/
+	public function testATextOfTwoStatementsIsRefusedAndRunsNeither():Void {
+		var connection:SQLiteConnection = __open();
+		connection.request("CREATE TABLE v (x)");
+		var refused:Dynamic = null;
+
+		try {
+			connection.request("INSERT INTO v VALUES (1); INSERT INTO v VALUES (2)");
+		} catch (e:Dynamic) {
+			refused = e;
+		}
+
+		Assert.isTrue(Std.isOfType(refused, SQLError), "a text of two statements was taken");
+
+		if (refused != null) {
+			Assert.isTrue((refused : SQLError).details().indexOf("several SQL requests") >= 0, (refused : SQLError).details());
+		}
+
+		Assert.equals(0, __rows(connection, "SELECT COUNT(*) AS n FROM v")[0].n, "the first of the two ran");
+		// A semicolon inside a literal, a quoted name or a comment ends nothing.
+		connection.request("INSERT INTO v VALUES ('a;b') /* ; */");
+		Assert.equals("a;b", __rows(connection, "SELECT x FROM v")[0].x);
+		connection.close();
+	}
+
+	/** A trigger's body, semicolons and all, is one statement. **/
+	public function testATriggersBodyIsOneStatement():Void {
+		var connection:SQLiteConnection = __open();
+		connection.request("CREATE TABLE v (x)");
+		connection.request("CREATE TABLE log (y)");
+		connection.request("CREATE TRIGGER t AFTER INSERT ON v BEGIN INSERT INTO log VALUES (new.x); INSERT INTO log VALUES (new.x * 10); END;");
+		connection.request("INSERT INTO v VALUES (4)");
+		Assert.equals("4,40", [for (row in __rows(connection, "SELECT y FROM log ORDER BY y")) Std.string(row.y)].join(","));
+		connection.close();
+	}
+
+	/**
+		A `:name` is bound even in a statement that has another kind of
+		parameter as well, which reads as NULL, as one with no value does.
+	**/
+	public function testANameBesideAnotherParameterIsStillBound():Void {
+		var connection:SQLiteConnection = __open();
+		var select:RunnableStatement = __statement(connection, "SELECT :a AS a, ? AS q, :b AS b, :a + 1 AS c");
+		select.parameters.a = 5;
+		select.parameters.b = "it's";
+		var row:Dynamic = select.runAll()[0];
+		Assert.equals(5, row.a);
+		Assert.isNull(row.q);
+		Assert.equals("it's", row.b);
+		Assert.equals(6, row.c);
+		// Run again with other values, the text kept: each run its own.
+		select.parameters.a = 1;
+		select.parameters.b = null;
+		row = select.runAll()[0];
+		Assert.equals(1, row.a);
+		Assert.isNull(row.b);
+		Assert.equals(2, row.c);
+		connection.close();
+	}
+
+	/**
+		Asking whether a transaction is open, between the pages of a read, is
+		answered as SQLite has it and leaves every row of the read to come.
+	**/
+	public function testInTransactionBetweenPagesKeepsTheRead():Void {
+		var connection:SQLiteConnection = __open();
+		connection.request("CREATE TABLE v (x INTEGER)");
+		connection.begin();
+
+		for (i in 0...50) {
+			connection.request('INSERT INTO v VALUES ($i)');
+		}
+
+		connection.commit();
+		var read:RunnableStatement = __statement(connection, "SELECT x FROM v ORDER BY x");
+		read.execute(10);
+		var seen:Array<Int> = [for (row in read.getResult().data) row.x];
+		Assert.isFalse(connection.inTransaction);
+		connection.request("BEGIN");
+		Assert.isTrue(connection.inTransaction, "a transaction begun as SQL was not seen");
+
+		while (read.executing) {
+			read.next(10);
+			var page = read.getResult();
+
+			if (page != null) {
+				for (row in page.data) {
+					seen.push(row.x);
+				}
+			}
+		}
+
+		Assert.isTrue(connection.inTransaction, "the read ended the transaction");
+		connection.request("ROLLBACK");
+		Assert.isFalse(connection.inTransaction);
+		Assert.equals(50, seen.length);
+		Assert.equals(49, seen[49]);
 		connection.close();
 	}
 

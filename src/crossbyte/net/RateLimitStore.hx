@@ -17,7 +17,7 @@ package crossbyte.net;
 	atomic step per check, however many requests check one key at once.
 
 	`crossbyte.db.kv.KVRateLimitStore` keeps them in a `KVStore`: SQLite
-	natively and on PHP, Postgres natively, or memory anywhere. Anything
+	natively, on the jvm and on PHP, Postgres natively, or memory anywhere. Anything
 	with a compare-and-set (Redis's `WATCH`, a row's version column) can be
 	one.
 **/

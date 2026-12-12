@@ -98,8 +98,8 @@ class PasswordOffloadTest extends utest.Test {
 		Assert.equals("$2b$05$", dearer.substr(0, 7));
 	}
 
-	public function testArgon2idIsAvailableOnNativeAndNodeAndThrowsElsewhere():Void {
-		#if cpp
+	public function testArgon2idIsAvailableOnNativeTheJvmAndNodeAndThrowsElsewhere():Void {
+		#if (cpp || jvm)
 		Assert.isTrue(Argon2id.isSupported);
 		#elseif nodejs
 		// Node has had crypto.argon2 only since 24.7, and an older one has to

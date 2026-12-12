@@ -1,6 +1,6 @@
 package crossbyte.db;
 
-#if (cpp || php)
+#if (cpp || php || jvm)
 import crossbyte.db.sql.sqlite.SQLiteConnection;
 import crossbyte.db.sql.sqlite.SQLiteMode;
 import crossbyte.errors.SQLError;

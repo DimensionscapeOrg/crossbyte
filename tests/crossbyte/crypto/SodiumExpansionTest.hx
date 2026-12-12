@@ -258,7 +258,8 @@ class SodiumExpansionTest extends utest.Test {
 	}
 
 	public function testArgon2idHashVerifyAndDerive():Void {
-		#if cpp
+		// Natively through libsodium, and on the jvm through CrossByte's own.
+		#if (cpp || jvm)
 		Assert.isTrue(Argon2id.isSupported);
 
 		var hash = Argon2id.hash("correct horse battery staple", Argon2id.OPSLIMIT_MIN, Argon2id.MEMLIMIT_MIN);
