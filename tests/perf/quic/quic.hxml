@@ -1,0 +1,11 @@
+# What a QUIC connection costs and how it fares; see QuicBench.
+-cp src
+--macro crossbyte._internal.macro.StdOverrides.use()
+-lib emitter
+-cp tests
+-cp tests/perf/quic
+-lib utest
+-D windows
+-D HXCPP_M64
+-main QuicBench
+--cpp export/perf-quic

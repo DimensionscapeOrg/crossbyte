@@ -20,8 +20,8 @@ import crossbyte._internal.quic.tls.QuicTlsServerConfig;
 
 	A connection does the handshake through `QuicTls` across the Initial,
 	Handshake and 1-RTT packet number spaces; reliable, flow-controlled
-	streams; acknowledgements; loss recovery and NewReno congestion control
-	(`QuicRecovery`); key updates; and the close, draining and idle timeout
+	streams; acknowledgements; loss recovery (`QuicRecovery`) and congestion
+	control (`QuicCongestion`); key updates; and the close, draining and idle timeout
 	that end it. A client also follows Version Negotiation and Retry.
 	Times are seconds, as `haxe.Timer.stamp()` gives them.
 **/
@@ -228,6 +228,10 @@ class QuicConnection {
 	@:noCompletion private var __elicitingSentSinceReceive:Bool = false;
 	@:noCompletion private var __pingAt:Float = 0.0;
 	@:noCompletion private var __closeDeadline:Float = 0.0;
+	// When the pacer lets the data that is waiting go, or 0.
+	@:noCompletion private var __pacedUntil:Float = 0.0;
+	// The spaces, as bits, whose data the window and the pacer let go now.
+	@:noCompletion private var __open:Int = 0;
 	@:noCompletion private var __closeFramePending:Bool = false;
 	@:noCompletion private var __closedReported:Bool = false;
 	@:noCompletion private var __now:Float = 0.0;
@@ -469,6 +473,7 @@ class QuicConnection {
 		}
 		consider(recovery.lossDetectionTimer);
 		consider(__idleDeadline);
+		consider(__pacedUntil);
 		if (keepAlive && handshakeComplete) {
 			consider(__pingAt);
 		}
@@ -513,6 +518,9 @@ class QuicConnection {
 			__pathChallenge = null;
 			__pathChallengePending = false;
 		}
+		if (now >= __pacedUntil) {
+			__pacedUntil = 0.0;
+		}
 		if (__elicitingSinceAck[APPLICATION] > 0 && __ackDeadline > 0 && now >= __ackDeadline) {
 			__ackPending[APPLICATION] = true;
 		}
@@ -524,7 +532,12 @@ class QuicConnection {
 		}
 	}
 
-	/** Arms probes in `space` after a probe timeout, sending again what unacknowledged CRYPTO data it holds. **/
+	/**
+		Arms probes in `space` after a probe timeout: two packets, carrying
+		again what is unacknowledged. In the handshake that is all of its
+		CRYPTO data; after it, what the oldest packet in flight carried, so a
+		lost last packet is made good by the probe and not a round trip after it.
+	**/
 	@:noCompletion private function __probe(space:Int):Void {
 		if (__writeKey[space] == null || recovery.isDiscarded(space)) {
 			// A client with nothing in flight: Handshake if it can, else Initial.
@@ -534,13 +547,15 @@ class QuicConnection {
 			}
 		}
 		__probes[space] = 2;
-		if (space != APPLICATION) {
-			for (p in recovery.sent[space]) {
-				for (f in p.frames) {
-					if (f.kind == QuicSentFrame.CRYPTO) {
-						__cryptoSend[space].onLost(f.offset, f.length, false);
-					}
-				}
+		var log:QuicSentLog = recovery.sent[space];
+		for (i in 0...log.count) {
+			var p:Null<QuicSentPacket> = log.at(i);
+			if (p == null || !p.ackEliciting) {
+				continue;
+			}
+			__onPacketLost(space, p);
+			if (space == APPLICATION) {
+				break;
 			}
 		}
 	}
@@ -1384,7 +1399,8 @@ class QuicConnection {
 		if (space == APPLICATION && p.packetNumber >= __firstPnInWritePhase) {
 			__keyUpdateAllowed = handshakeConfirmed;
 		}
-		for (f in p.frames) {
+		for (i in 0...p.frameCount) {
+			var f:QuicSentFrame = p.frames[i];
 			switch (f.kind) {
 				case QuicSentFrame.CRYPTO:
 					__cryptoSend[Std.int(f.id)].onAcked(f.offset, f.length, false);
@@ -1412,7 +1428,8 @@ class QuicConnection {
 	}
 
 	@:noCompletion private function __onPacketLost(space:Int, p:QuicSentPacket):Void {
-		for (f in p.frames) {
+		for (i in 0...p.frameCount) {
+			var f:QuicSentFrame = p.frames[i];
 			switch (f.kind) {
 				case QuicSentFrame.CRYPTO:
 					__cryptoSend[Std.int(f.id)].onLost(f.offset, f.length, false);
@@ -1470,6 +1487,7 @@ class QuicConnection {
 	**/
 	public function send(out:Bytes, now:Float):Int {
 		__now = now;
+		__pacedUntil = 0.0;
 		if (state == CLOSED || state == DRAINING) {
 			return 0;
 		}
@@ -1520,24 +1538,29 @@ class QuicConnection {
 			return w.position;
 		}
 
-		var spaces:Array<Int> = [];
+		// The spaces with something to send, as bits.
+		var wanting:Int = 0;
+		var lastSpace:Int = -1;
+		__open = 0;
 		for (space in 0...3) {
 			if (__writeKey[space] != null && !recovery.isDiscarded(space) && __wants(space, now)) {
-				spaces.push(space);
+				wanting |= 1 << space;
+				lastSpace = space;
 			}
 		}
-		if (spaces.length == 0) {
+		if (wanting == 0) {
 			return 0;
 		}
 		// Every datagram with a client's Initial, and every one with a
 		// server's ack-eliciting Initial, is padded to 1200 bytes (RFC 9000 §14.1).
-		var pad:Bool = spaces[0] == INITIAL && (!isServer || __cryptoSend[INITIAL].hasData(QuicReader.VARINT_BOUND) || __probes[INITIAL] > 0);
+		var pad:Bool = wanting & (1 << INITIAL) != 0 && (!isServer || __cryptoSend[INITIAL].hasData(QuicReader.VARINT_BOUND) || __probes[INITIAL] > 0);
 		// A PATH_CHALLENGE too, so the path is shown to carry that much (RFC 9000 §8.2.1).
 		var challenge:Bool = __pathChallengePending;
-		for (i in 0...spaces.length) {
-			var last:Bool = i == spaces.length - 1;
-			var full:Bool = pad || (challenge && spaces[i] == APPLICATION);
-			__buildPacket(spaces[i], w, now, last && full ? QuicPacketHeader.MIN_INITIAL_DATAGRAM : 0, false);
+		for (space in 0...3) {
+			if (wanting & (1 << space) != 0) {
+				var full:Bool = space == lastSpace && (pad || (challenge && space == APPLICATION));
+				__buildPacket(space, w, now, full ? QuicPacketHeader.MIN_INITIAL_DATAGRAM : 0, false);
+			}
 		}
 		if (!isServer && __sentHandshakePacket) {
 			// RFC 9001 §4.9.1: a client is done with Initial keys once it sends a Handshake packet.
@@ -1582,15 +1605,25 @@ class QuicConnection {
 		return space == APPLICATION && __elicitingSinceAck[space] > 0 && __ackDeadline > 0 && now >= __ackDeadline;
 	}
 
+	/** Whether `space` has a packet to send now; also sets its bit of `__open`, when that may carry data. **/
 	@:noCompletion private function __wants(space:Int, now:Float):Bool {
-		if (__ackDue(space, now) || __probes[space] > 0) {
+		if (recovery.hasRoom && __hasData(space)) {
+			var at:Float = space == APPLICATION ? recovery.sendTime(now) : now;
+			if (at <= now) {
+				__open |= 1 << space;
+				return true;
+			}
+			__pacedUntil = at;
+		}
+		return __ackDue(space, now) || __probes[space] > 0;
+	}
+
+	/** Whether `space` has anything to send that must be acknowledged. **/
+	@:noCompletion private function __hasData(space:Int):Bool {
+		if (__cryptoSend[space].hasData(QuicReader.VARINT_BOUND)) {
 			return true;
 		}
-		var room:Bool = recovery.congestionRoom > 0;
-		if (room && __cryptoSend[space].hasData(QuicReader.VARINT_BOUND)) {
-			return true;
-		}
-		if (space != APPLICATION || !room) {
+		if (space != APPLICATION) {
 			return false;
 		}
 		if (__pathChallengePending || __newCidPending.length > 0 || __handshakeDonePending || __maxDataPending || __maxStreamsPending[0] || __maxStreamsPending[1] || __pathResponses.length > 0
@@ -1663,7 +1696,7 @@ class QuicConnection {
 		var payloadStart:Int = w.position;
 		var limit:Int = w.limit;
 		w.limit = limit - QuicAead.TAG_LENGTH;
-		var packet:QuicSentPacket = new QuicSentPacket(pn, now);
+		var packet:QuicSentPacket = recovery.pool.take(pn, now);
 		var eliciting:Bool = false;
 
 		if (closeOnly) {
@@ -1677,25 +1710,15 @@ class QuicConnection {
 				__writeAck(space, w, now, packet);
 			}
 			var probe:Bool = __probes[space] > 0;
-			var budget:Int = w.remaining;
-			if (!probe) {
-				var room:Int = recovery.congestionRoom - (payloadStart - start) - QuicAead.TAG_LENGTH;
-				if (room < budget) {
-					budget = room;
-				}
-			}
-			if (budget > 24) {
-				var savedLimit:Int = w.limit;
-				w.limit = w.position + budget;
+			if ((probe || __open & (1 << space) != 0 || __pathResponseFor != null) && w.remaining > 24) {
 				if (__writeEliciting(space, w, packet)) {
 					eliciting = true;
 				}
 				if (probe && !eliciting && w.remaining > 0) {
 					QuicFrameWriter.ping(w);
-					packet.frames.push(new QuicSentFrame(QuicSentFrame.PING));
+					packet.addKind(QuicSentFrame.PING);
 					eliciting = true;
 				}
-				w.limit = savedLimit;
 			}
 			if (probe && eliciting) {
 				__probes[space]--;
@@ -1704,6 +1727,7 @@ class QuicConnection {
 		if (w.position == payloadStart) {
 			w.position = start;
 			w.limit = limit;
+			recovery.pool.give(packet);
 			return;
 		}
 		// The header protection sample needs four bytes from the packet number on.
@@ -1784,7 +1808,7 @@ class QuicConnection {
 		if (__pathResponseFor != null) {
 			if (w.remaining >= 9) {
 				QuicFrameWriter.path(w, true, __pathResponseFor.data, 0);
-				packet.frames.push(new QuicSentFrame(QuicSentFrame.PATH_RESPONSE));
+				packet.addKind(QuicSentFrame.PATH_RESPONSE);
 				return true;
 			}
 			return false;
@@ -1792,27 +1816,27 @@ class QuicConnection {
 		if (space == APPLICATION) {
 			if (__handshakeDonePending && w.remaining >= 1) {
 				QuicFrameWriter.handshakeDone(w);
-				packet.frames.push(new QuicSentFrame(QuicSentFrame.HANDSHAKE_DONE));
+				packet.addKind(QuicSentFrame.HANDSHAKE_DONE);
 				__handshakeDonePending = false;
 				wrote = true;
 			}
 			if (__maxDataPending && w.remaining >= 9) {
 				QuicFrameWriter.maxData(w, __localMaxData);
-				packet.frames.push(new QuicSentFrame(QuicSentFrame.MAX_DATA));
+				packet.addKind(QuicSentFrame.MAX_DATA);
 				__maxDataPending = false;
 				wrote = true;
 			}
 			for (kind in 0...2) {
 				if (__maxStreamsPending[kind] && w.remaining >= 9) {
 					QuicFrameWriter.maxStreams(w, kind == 0, __localMaxStreams[kind]);
-					packet.frames.push(new QuicSentFrame(kind == 0 ? QuicSentFrame.MAX_STREAMS_BIDI : QuicSentFrame.MAX_STREAMS_UNI));
+					packet.addKind(kind == 0 ? QuicSentFrame.MAX_STREAMS_BIDI : QuicSentFrame.MAX_STREAMS_UNI);
 					__maxStreamsPending[kind] = false;
 					wrote = true;
 				}
 			}
 			if (__pathChallengePending && w.remaining >= 9) {
 				QuicFrameWriter.path(w, false, __pathChallenge, 0);
-				packet.frames.push(new QuicSentFrame(QuicSentFrame.PATH_CHALLENGE));
+				packet.addKind(QuicSentFrame.PATH_CHALLENGE);
 				__pathChallengePending = false;
 				wrote = true;
 			}
@@ -1821,25 +1845,25 @@ class QuicConnection {
 				for (c in __issued) {
 					if (c.sequence == sequence) {
 						QuicFrameWriter.newConnectionId(w, sequence, 0.0, c.cid, 0, c.cid.length, c.token, 0);
-						packet.frames.push(new QuicSentFrame(QuicSentFrame.NEW_CONNECTION_ID, sequence));
+						packet.add(QuicSentFrame.NEW_CONNECTION_ID, sequence, 0.0, 0, false);
 						wrote = true;
 					}
 				}
 			}
 			while (__pathResponses.length > 0 && !__elsewhere(__pathResponses[0]) && w.remaining >= 9) {
 				QuicFrameWriter.path(w, true, __pathResponses.shift().data, 0);
-				packet.frames.push(new QuicSentFrame(QuicSentFrame.PATH_RESPONSE));
+				packet.addKind(QuicSentFrame.PATH_RESPONSE);
 				wrote = true;
 			}
 			while (__retirePending.length > 0 && w.remaining >= 9) {
 				var sequence:Float = __retirePending.shift();
 				QuicFrameWriter.retireConnectionId(w, sequence);
-				packet.frames.push(new QuicSentFrame(QuicSentFrame.RETIRE_CONNECTION_ID, sequence));
+				packet.add(QuicSentFrame.RETIRE_CONNECTION_ID, sequence, 0.0, 0, false);
 				wrote = true;
 			}
 			if (__pingPending && w.remaining >= 1) {
 				QuicFrameWriter.ping(w);
-				packet.frames.push(new QuicSentFrame(QuicSentFrame.PING));
+				packet.addKind(QuicSentFrame.PING);
 				__pingPending = false;
 				wrote = true;
 			}
@@ -1854,7 +1878,7 @@ class QuicConnection {
 			w.varintInt(chunk.length);
 			crypto.copy(chunk.offset, chunk.length, w.bytes, w.position);
 			w.position += chunk.length;
-			packet.frames.push(new QuicSentFrame(QuicSentFrame.CRYPTO, space, chunk.offset, chunk.length));
+			packet.add(QuicSentFrame.CRYPTO, space, chunk.offset, chunk.length, false);
 			wrote = true;
 		}
 
@@ -1879,7 +1903,7 @@ class QuicConnection {
 		while (__datagramsOut.length > 0 && w.remaining >= __datagramsOut[0].length + 3) {
 			var d:Bytes = __datagramsOut.shift();
 			QuicFrameWriter.datagram(w, d, 0, d.length, true);
-			packet.frames.push(new QuicSentFrame(QuicSentFrame.DATAGRAM));
+			packet.addKind(QuicSentFrame.DATAGRAM);
 			wrote = true;
 		}
 		return wrote;
@@ -1890,19 +1914,19 @@ class QuicConnection {
 		var id:Float = s.id;
 		if (s.__resetPending && w.remaining >= 25) {
 			QuicFrameWriter.resetStream(w, id, s.__resetCode, s.__send.sentOffset);
-			packet.frames.push(new QuicSentFrame(QuicSentFrame.RESET_STREAM, id));
+			packet.add(QuicSentFrame.RESET_STREAM, id, 0.0, 0, false);
 			s.__resetPending = false;
 			wrote = true;
 		}
 		if (s.__stopPending && w.remaining >= 17) {
 			QuicFrameWriter.stopSending(w, id, s.__stopCode);
-			packet.frames.push(new QuicSentFrame(QuicSentFrame.STOP_SENDING, id));
+			packet.add(QuicSentFrame.STOP_SENDING, id, 0.0, 0, false);
 			s.__stopPending = false;
 			wrote = true;
 		}
 		if (s.__maxStreamDataPending && w.remaining >= 17) {
 			QuicFrameWriter.maxStreamData(w, id, s.__localMaxData);
-			packet.frames.push(new QuicSentFrame(QuicSentFrame.MAX_STREAM_DATA, id));
+			packet.add(QuicSentFrame.MAX_STREAM_DATA, id, 0.0, 0, false);
 			s.__maxStreamDataPending = false;
 			wrote = true;
 		}
@@ -1936,7 +1960,7 @@ class QuicConnection {
 		w.varintInt(chunk.length);
 		send.copy(chunk.offset, chunk.length, w.bytes, w.position);
 		w.position += chunk.length;
-		packet.frames.push(new QuicSentFrame(QuicSentFrame.STREAM, id, chunk.offset, chunk.length, chunk.fin));
+		packet.add(QuicSentFrame.STREAM, id, chunk.offset, chunk.length, chunk.fin);
 		return true;
 	}
 

@@ -184,4 +184,70 @@ class QuicBufferTest extends utest.Test {
 		Assert.isTrue(buffer.setFinalSize(150));
 		Assert.isFalse(buffer.setFinalSize(151));
 	}
+
+	public function testASentLogHoldsWhatAMapOfPacketNumbersWould():Void {
+		for (seed in 1...21) {
+			__seed = seed;
+			var log:QuicSentLog = new QuicSentLog();
+			var model:Map<Int, QuicSentPacket> = new Map();
+			// Not from 0, so slot and packet number differ.
+			var next:Int = seed * 1000;
+			var wrong:Int = 0;
+			var most:Int = 0;
+			for (_ in 0...600) {
+				switch (random(4)) {
+					case 0 | 1:
+						var p:QuicSentPacket = new QuicSentPacket();
+						p.reset(next, 0.0);
+						log.push(p);
+						model.set(next, p);
+						next++;
+					case 2:
+						if (log.count > 0) {
+							var i:Int = random(log.count);
+							var number:Int = Std.int(log.first) + i;
+							if (log.take(i) != model.get(number)) {
+								wrong++;
+							}
+							model.remove(number);
+						}
+					default:
+						log.trim();
+						if (log.count > 0 && log.at(0) == null) {
+							wrong++;
+						}
+				}
+				for (i in 0...log.count) {
+					if (log.at(i) != model.get(Std.int(log.first) + i)) {
+						wrong++;
+					}
+				}
+				for (number in model.keys()) {
+					if (number < log.first || number >= log.first + log.count) {
+						wrong++;
+					}
+				}
+				if (log.count > most) {
+					most = log.count;
+				}
+			}
+			Assert.equals(0, wrong, 'seed $seed');
+			Assert.isTrue(most > 16, 'seed $seed: the ring never grew past ${most}');
+		}
+	}
+
+	public function testASentLogTakesPacketNumbersOnlyInTurn():Void {
+		var log:QuicSentLog = new QuicSentLog();
+		var p:QuicSentPacket = new QuicSentPacket();
+		p.reset(5, 0.0);
+		log.push(p);
+		var skipped:QuicSentPacket = new QuicSentPacket();
+		skipped.reset(7, 0.0);
+		Assert.raises(() -> log.push(skipped));
+		log.clear();
+		// Empty, it starts wherever the next one is.
+		log.push(skipped);
+		Assert.equals(7.0, log.first);
+		Assert.equals(1, log.count);
+	}
 }

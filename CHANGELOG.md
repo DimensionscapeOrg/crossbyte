@@ -44,6 +44,18 @@ All notable changes to CrossByte will be documented in this file.
   (64 MiB, two passes) takes about 70 ms on a Ryzen 9 9950X, where
   libsodium takes about 35.
 
+### Changed
+
+#### HTTP
+
+- HTTP/3's QUIC connections control congestion with CUBIC (RFC 9438) in
+  place of NewReno, leave slow start by HyStart++ (RFC 9406) when the round
+  trip shows a queue filling rather than when it overflows, and pace what
+  they send across the round trip (RFC 9002 §7.7). Over a simulated 20 ms
+  path, 5 MB took 6.0 s with 1% loss, from 7.7, and 11.0 s with 3%, from
+  13.7; at 100 Mbit with a 100 ms round trip and a 25 ms queue, 40 MB took
+  4.0 s, from 6.1.
+
 ## 1.2.0 - 2026-12-12
 
 ### Added

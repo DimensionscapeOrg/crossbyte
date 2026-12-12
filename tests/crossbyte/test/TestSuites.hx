@@ -363,6 +363,7 @@ class TestSuites {
 		#if !neko
 		// Not on neko, where none of it can run: a neko program holds 65,535
 		// globals at most, and the suite is within a few thousand of that.
+		runner.addCase(new crossbyte._internal.quic.QuicRecoveryTest());
 		runner.addCase(new crossbyte._internal.quic.QuicPacketProtectionTest());
 		runner.addCase(new crossbyte._internal.quic.tls.QuicTlsCodecTest());
 		runner.addCase(new crossbyte._internal.quic.tls.QuicTlsKeyScheduleTest());
