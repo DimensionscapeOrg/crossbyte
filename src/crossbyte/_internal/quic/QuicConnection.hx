@@ -927,7 +927,7 @@ class QuicConnection {
 				closeCode = f.errorCode;
 				closeApplication = f.application;
 				// Meant to be UTF-8, and not always: a malformed sequence reads as U+FFFD.
-				closeReason = crossbyte._internal.Utf8.stringOf(__reader.bytes, f.dataOffset, f.dataLength);
+				closeReason = crossbyte._internal.Utf8.lenientOf(__reader.bytes, f.dataOffset, f.dataLength);
 				closedByPeer = true;
 				__enterDraining(now);
 			case QuicFrameType.HANDSHAKE_DONE:
