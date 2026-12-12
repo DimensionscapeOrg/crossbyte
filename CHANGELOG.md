@@ -4,6 +4,8 @@ All notable changes to CrossByte will be documented in this file.
 
 ## Unreleased
 
+## 1.2.0 - 2026-12-12
+
 ### Added
 
 #### Networking
@@ -66,6 +68,17 @@ All notable changes to CrossByte will be documented in this file.
 
 - Sorting a patch's keys costs one pass when they are ascending already, as
   a view kept from `RPCMapPatch.keys` is.
+
+### Upgrading from 1.1.0
+
+Nothing that builds against 1.1.0 has to change. Two defaults do:
+
+- Natively, a runtime's TCP writes in a pass now go out together at its end,
+  shared with up to `CrossByte.sendThreads` helper threads (3 with 8 or more
+  processors, 1 with 2 to 7). Set it to 0, or build with `-D crossbyte_send_threads=0`, to
+  send each write on the runtime's thread as before.
+- HTTP/3 is in every native program, about 0.9 MB of it, whether a server
+  turns it on or not; `-D crossbyte_no_http3` leaves it out.
 
 ## 1.1.0 - 2026-12-09
 

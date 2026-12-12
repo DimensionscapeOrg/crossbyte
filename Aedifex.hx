@@ -9,10 +9,10 @@ class Aedifex {
 		.library("crossbyte")
 		.tags(["crossbyte", "networking", "http", "rpc", "server", "ipc", "tools"])
 		.description("Cross-platform Haxe runtime and networking framework for event-driven applications, services, IPC, RPC, and systems-oriented tools.")
-		.version("1.1.0")
+		.version("1.2.0")
 		.github("dimensionscapeorg/crossbyte")
 		.license("Apache")
-		.releaseNote("1.1.0: WebRTC behind NetConnection and NetHost (webrtc+ws:// and webrtc+wss://), natively and in a browser, signalled over the host's own WebSocket, with a reliable channel for send and an unreliable one for RPC's delivery modes.")
+		.releaseNote("1.2.0: a profiler that shows where a runtime's ticks go, live in a browser and to agents over MCP; HTTP/3 for servers and URLRequest; a pass's TCP writes sent from helper threads; and RPC map patches that compare each entry once a round instead of once for every observer.")
 		.contributor("Dimensionscape")
 		.classPath("src")
 		.source("src")
@@ -40,7 +40,7 @@ class Aedifex {
 			"\\._internal(\\.|$)",
 			"-D",
 			"version",
-			"1.1.0",
+			"1.2.0",
 			"-D",
 			"source-path",
 			"https://github.com/dimensionscapeorg/crossbyte/blob/main/src/",
