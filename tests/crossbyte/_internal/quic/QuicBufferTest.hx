@@ -185,6 +185,23 @@ class QuicBufferTest extends utest.Test {
 		Assert.isFalse(buffer.setFinalSize(151));
 	}
 
+	public function testAnAcknowledgementOfWhatIsLetGoAlreadyHoldsNothingBack():Void {
+		var buffer:QuicSendBuffer = new QuicSendBuffer();
+		buffer.write(Bytes.alloc(3000), 0, 3000);
+		var chunk:QuicChunk = new QuicChunk();
+		for (_ in 0...3) {
+			Assert.isTrue(buffer.next(1000, 1e9, chunk));
+		}
+		buffer.onAcked(0, 1000, false);
+		buffer.onAcked(1000, 1000, false);
+		Assert.equals(1000, buffer.buffered);
+		// The packet that first carried 500 to 1500, acknowledged after the
+		// ones that carried it again.
+		buffer.onAcked(500, 1000, false);
+		buffer.onAcked(2000, 1000, false);
+		Assert.equals(0, buffer.buffered, "everything acknowledged is let go");
+	}
+
 	public function testASentLogHoldsWhatAMapOfPacketNumbersWould():Void {
 		for (seed in 1...21) {
 			__seed = seed;

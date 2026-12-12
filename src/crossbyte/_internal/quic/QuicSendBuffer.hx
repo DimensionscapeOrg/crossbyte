@@ -154,9 +154,15 @@ final class QuicSendBuffer {
 	}
 
 	public function onAcked(offset:Float, length:Int, fin:Bool):Void {
-		if (length > 0) {
-			acked.add(offset, offset + length);
-			lost.remove(offset, offset + length);
+		// Below the front is let go already: a second acknowledgement of it
+		// (the packet that first carried it, after the one that carried it
+		// again) would sit beneath the front, which reads only the lowest
+		// range, and the front would never move again.
+		var start:Float = offset < __base ? __base : offset;
+		var end:Float = offset + length;
+		if (end > start) {
+			acked.add(start, end);
+			lost.remove(start, end);
 		}
 		if (fin) {
 			finAcked = true;

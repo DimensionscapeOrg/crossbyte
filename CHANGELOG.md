@@ -61,6 +61,13 @@ All notable changes to CrossByte will be documented in this file.
   through. The JDK and Node cannot set the don't-fragment bit discovery
   needs, and keep to 1,200.
 
+### Fixed
+
+- A QUIC stream (an HTTP/3 request or response) that lost packets could
+  hold everything sent after that until it closed: an acknowledgement of
+  bytes already let go stopped its send buffer letting any more go. 2 GB
+  sent with 1% of packets lost now holds under 4 MB, where it held all of it.
+
 ## 1.2.0 - 2026-12-12
 
 ### Added
