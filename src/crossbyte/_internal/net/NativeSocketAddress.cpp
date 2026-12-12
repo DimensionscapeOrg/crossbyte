@@ -608,6 +608,72 @@ void crossbyte_udp_ignore_unreachable(Dynamic socket) {
 }
 
 /**
+	Asks that this datagram socket's sends are never fragmented: the DF bit
+	over IPv4, and over IPv6 no fragmenting by this host either. A datagram
+	too large for the path is then dropped rather than cut up, which is what
+	path MTU discovery (RFC 8899) has to see. On Linux the kernel's own idea
+	of the path's MTU is left out of it as well (IP_PMTUDISC_PROBE): the
+	probing is the caller's. True when the system took it for the socket's
+	family; nothing changes where it does not.
+**/
+bool crossbyte_udp_dont_fragment(Dynamic socket) {
+	SOCKET nativeSocket = crossbyte_val_sock(socket);
+	sockaddr_storage local;
+	SocketLen length = sizeof(local);
+	memset(&local, 0, sizeof(local));
+	if (getsockname(nativeSocket, reinterpret_cast<sockaddr*>(&local), &length) == SOCKET_ERROR) {
+		return false;
+	}
+	bool v6 = local.ss_family == AF_INET6;
+	bool took = false;
+#if defined(HX_WINDOWS) || defined(NEKO_WINDOWS)
+	DWORD on = 1;
+	// IP_DONTFRAGMENT and IPV6_DONTFRAG, from ws2ipdef.h. A dual-stack IPv6
+	// socket sends IPv4 too, so it is asked for both.
+	if (v6) {
+		took = setsockopt(nativeSocket, IPPROTO_IPV6, 14, reinterpret_cast<const char*>(&on), sizeof(on)) == 0;
+	}
+	bool v4 = setsockopt(nativeSocket, IPPROTO_IP, 14, reinterpret_cast<const char*>(&on), sizeof(on)) == 0;
+	if (!v6) {
+		took = v4;
+	}
+#elif defined(__linux__)
+	int probe = 3; // IP_PMTUDISC_PROBE and IPV6_PMTUDISC_PROBE
+	if (v6) {
+		took = setsockopt(nativeSocket, IPPROTO_IPV6, 23 /* IPV6_MTU_DISCOVER */, &probe, sizeof(probe)) == 0;
+	}
+	bool v4 = setsockopt(nativeSocket, IPPROTO_IP, 10 /* IP_MTU_DISCOVER */, &probe, sizeof(probe)) == 0;
+	if (!v6) {
+		took = v4;
+	}
+#else
+	int on = 1;
+#if defined(__APPLE__)
+	// From netinet/in.h (macOS 11 on) and the RFC 3542 set, which the SDK
+	// hides unless asked; an older system refuses, and nothing changes.
+#if !defined(IP_DONTFRAG)
+#define IP_DONTFRAG 28
+#endif
+#if !defined(IPV6_DONTFRAG)
+#define IPV6_DONTFRAG 62
+#endif
+#endif
+#if defined(IPV6_DONTFRAG)
+	if (v6) {
+		took = setsockopt(nativeSocket, IPPROTO_IPV6, IPV6_DONTFRAG, &on, sizeof(on)) == 0;
+	}
+#endif
+#if defined(IP_DONTFRAG)
+	bool v4 = setsockopt(nativeSocket, IPPROTO_IP, IP_DONTFRAG, &on, sizeof(on)) == 0;
+	if (!v6) {
+		took = v4;
+	}
+#endif
+#endif
+	return took;
+}
+
+/**
 	Why a non-blocking connect failed, or null when it did not: SO_ERROR, in
 	the system's words. A connect that has finished, either way, makes the
 	socket writable, and on POSIX a refused or unreachable one is writable

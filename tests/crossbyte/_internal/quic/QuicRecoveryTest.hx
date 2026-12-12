@@ -5,8 +5,9 @@ import utest.Assert;
 /**
 	Congestion control and loss recovery on a clock of their own: CUBIC's
 	curve and its Reno-friendly region (RFC 9438), HyStart++ leaving slow
-	start (RFC 9406), the pacer (RFC 9002 §7.7), and loss detection over the
-	log of sent packets (RFC 9002 §6 and §7.6).
+	start (RFC 9406), the pacer (RFC 9002 §7.7), loss detection over the
+	log of sent packets (RFC 9002 §6 and §7.6), and the search for the
+	path's MTU (RFC 8899).
 
 	No sockets and no cryptography, so it runs on every target.
 **/
@@ -370,7 +371,133 @@ class QuicRecoveryTest extends utest.Test {
 		Assert.floatEquals(before * QuicCongestion.BETA, r.congestion.window);
 	}
 
+	public function testALostMtuProbeIsNoCongestion():Void {
+		var r:QuicRecovery = recovery();
+		var lost:Array<Float> = [];
+		r.onLost = (_, p) -> lost.push(p.packetNumber);
+		sendOne(r, 0, 1.0);
+		var probe:QuicSentPacket = r.pool.take(1, 1.001);
+		probe.size = 1452;
+		probe.ackEliciting = true;
+		probe.inFlight = true;
+		probe.mtuProbe = true;
+		r.onPacketSent(2, probe, 1.001);
+		for (pn in 2...6) {
+			sendOne(r, pn, 1.0 + pn * 0.001);
+		}
+		var before:Float = r.congestion.window;
+		r.onAckReceived(2, ack([5, 2, 0, 0]), 0.0, 6, 1.05);
+		Assert.equals(1, lost.length);
+		Assert.equals(1.0, lost[0]);
+		Assert.isTrue(r.congestion.window > before, "still slow starting, not cut");
+		Assert.equals(Math.POSITIVE_INFINITY, r.congestion.slowStartThreshold);
+		Assert.equals(0, r.bytesInFlight);
+	}
+
+	// ------------------------------------------------------------ path MTU
+
+	public function testAPathMtuSearchEndsWithinAStepOfWhatThePathCarries():Void {
+		for (path in [1200, 1219, 1250, 1280, 1350, 1400, 1451, 1452, 1500, 9000]) {
+			var mtu:QuicPathMtu = new QuicPathMtu();
+			mtu.start(1452, 0.0);
+			var probes:Int = 0;
+			var size:Int;
+			while ((size = mtu.probeSize(1.0)) > 0 && probes < 100) {
+				probes++;
+				if (size <= path) {
+					mtu.onProbeAcked(size, 1.0);
+				} else {
+					mtu.onProbeLost(size, 1.0);
+				}
+			}
+			var most:Int = path < 1452 ? path : 1452;
+			Assert.isTrue(mtu.size <= most && most - mtu.size < 20, 'path $path: found ${mtu.size}');
+			Assert.isFalse(mtu.searching, 'path $path');
+			// The ceiling first: a 1500-byte path takes one probe.
+			if (path >= 1452) {
+				Assert.equals(1, probes, 'path $path');
+			} else {
+				Assert.isTrue(probes <= 30, 'path $path: $probes probes');
+			}
+		}
+	}
+
+	public function testAPathMtuSearchStartsAgainTenMinutesOn():Void {
+		var mtu:QuicPathMtu = new QuicPathMtu();
+		mtu.start(1452, 0.0);
+		var size:Int = mtu.probeSize(0.0);
+		for (_ in 0...3) {
+			mtu.onProbeLost(size, 0.0);
+			size = mtu.probeSize(0.0);
+		}
+		while (size > 0) {
+			if (size <= 1400) {
+				mtu.onProbeAcked(size, 1.0);
+			} else {
+				mtu.onProbeLost(size, 1.0);
+			}
+			size = mtu.probeSize(1.0);
+		}
+		Assert.isFalse(mtu.searching);
+		Assert.equals(0, mtu.probeSize(500.0));
+		// The path may carry more by now: the ceiling again.
+		Assert.equals(1452, mtu.probeSize(602.0));
+	}
+
+	public function testRunsOfLostLargePacketsAreABlackHole():Void {
+		var mtu:QuicPathMtu = grownMtu();
+		var pn:Float = 100;
+		for (_ in 0...4) {
+			mtu.onLost(pn, 1452);
+			mtu.onLost(pn + 1, 1452);
+			// A small one between the runs got through.
+			mtu.onAcked(pn + 2, 60);
+			pn += 3;
+		}
+		Assert.isTrue(mtu.blackHole);
+		mtu.onBlackHole(10.0);
+		Assert.equals(mtu.base, mtu.size);
+		Assert.isFalse(mtu.blackHole);
+		Assert.isTrue(mtu.searching, "and a search below the size that failed");
+		Assert.isTrue(mtu.probeSize(10.0) < 1452);
+	}
+
+	public function testLossesWithLargePacketsGettingThroughAreNoBlackHole():Void {
+		var mtu:QuicPathMtu = grownMtu();
+		var pn:Float = 100;
+		for (_ in 0...10) {
+			mtu.onLost(pn, 1452);
+			mtu.onAcked(pn + 1, 1452);
+			pn += 2;
+		}
+		Assert.isFalse(mtu.blackHole, "congestion: as large got through after each");
+		// A run with a small packet lost in it is congestion too.
+		for (_ in 0...10) {
+			mtu.onLost(pn, 1452);
+			mtu.onLost(pn + 1, 300);
+			mtu.onAcked(pn + 2, 60);
+			pn += 3;
+		}
+		Assert.isFalse(mtu.blackHole);
+		// But packets smaller than the lost ones arriving prove nothing of them.
+		for (_ in 0...4) {
+			mtu.onLost(pn, 1452);
+			mtu.onAcked(pn + 1, 1300);
+			pn += 2;
+		}
+		Assert.isTrue(mtu.blackHole);
+	}
+
 	// ------------------------------------------------------------ helpers
+
+	/** Path MTU discovery that has found 1452. **/
+	static function grownMtu():QuicPathMtu {
+		var mtu:QuicPathMtu = new QuicPathMtu();
+		mtu.start(1452, 0.0);
+		mtu.onProbeAcked(mtu.probeSize(0.0), 0.0);
+		Assert.equals(1452, mtu.size);
+		return mtu;
+	}
 
 	/** A controller out of slow start's first steps, at `packets` packets. **/
 	static function grown(packets:Int):QuicCongestion {

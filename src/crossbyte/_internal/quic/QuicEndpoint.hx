@@ -74,6 +74,8 @@ class QuicEndpoint implements DatagramReceiver implements QuicCidIssuer {
 	@:noCompletion private final __header:QuicPacketHeader = new QuicPacketHeader();
 	@:noCompletion private final __packets:QuicPacketPool = new QuicPacketPool();
 	@:noCompletion private var __handshaking:Int = 0;
+	// Whether the socket refuses to fragment, so path MTU discovery can work.
+	@:noCompletion private var __dontFragment:Bool = false;
 	@:noCompletion private var __closed:Bool = false;
 	/** Whether this endpoint is already handling something that flushes when done: a wake then waits for it. **/
 	@:noCompletion private var __busy:Bool = false;
@@ -181,6 +183,13 @@ class QuicEndpoint implements DatagramReceiver implements QuicCidIssuer {
 		});
 		#end
 		socket.bind(port, address);
+		#if cpp
+		__dontFragment = crossbyte._internal.net.NativeSocketAddress.dontFragment(@:privateAccess socket.__socket.__s);
+		#else
+		// Neither Node nor the JDK this runs on can set the DF bit: their
+		// connections keep to 1200 bytes, which every path carries.
+		__dontFragment = false;
+		#end
 		if (server && DatagramSocket.bufferSizeSupported) {
 			socket.receiveBufferSize = RECEIVE_BUFFER;
 		}
@@ -292,6 +301,7 @@ class QuicEndpoint implements DatagramReceiver implements QuicCidIssuer {
 	@:noCompletion private function __adopt(c:QuicConnection, cid:Bytes):Void {
 		c.__issuer = this;
 		c.recovery.pool = __packets;
+		c.pathMtuDiscovery = __dontFragment;
 		c.onWake = () -> __wake(c);
 		__connections.push(c);
 		__route(cid, c);

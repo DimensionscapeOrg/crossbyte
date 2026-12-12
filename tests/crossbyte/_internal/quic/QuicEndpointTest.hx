@@ -40,11 +40,25 @@ class QuicEndpointTest extends utest.Test {
 				var data:Bytes = QuicConnectionTest.pattern(100000, 3);
 				var result:Array<Bytes> = [];
 				QuicConnectionTest.exchange(c, data, result);
-				pump(() -> result.length == 1, 10, (ok) -> {
-					Assert.isTrue(ok, "no echo");
+				var server:QuicConnection = rig.server.connections[0];
+				// Path MTU discovery where the socket refuses to fragment:
+				// natively, and loopback carries all it tries.
+				var found:Void->Bool = () -> !c.pathMtuDiscovery || (c.pathMtu.size == 1452 && server.pathMtu.size == 1452);
+				pump(() -> result.length == 1 && found(), 10, (ok) -> {
+					Assert.isTrue(ok, 'no echo, or no MTU found: ${c.pathMtu.size} and ${server.pathMtu.size}');
 					if (ok) {
 						Assert.equals(0, data.compare(result[0]));
 					}
+					#if cpp
+					var name:String = Sys.systemName();
+					if (name == "Windows" || name == "Linux") {
+						Assert.isTrue(c.pathMtuDiscovery && server.pathMtuDiscovery, "DF set on both sockets");
+					}
+					#else
+					// Node and the JDK cannot set DF: 1200, which every path carries.
+					Assert.isFalse(c.pathMtuDiscovery);
+					Assert.equals(1200, c.pathMtu.size);
+					#end
 					rig.close();
 					async.done();
 				});
