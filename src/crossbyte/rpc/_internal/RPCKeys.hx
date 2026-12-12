@@ -109,6 +109,14 @@ class RPCKeys {
 	public static function sortUnique(list:IdList):Void {
 		final ids:Vector<Int> = list.__ids;
 		final n:Int = list.length;
+		// Ascending already, each once, as a list kept from an earlier sort is: one pass.
+		var ascending:Int = 1;
+		while (ascending < n && ids[ascending - 1] < ids[ascending]) {
+			ascending++;
+		}
+		if (ascending >= n) {
+			return;
+		}
 		if (n > 1) {
 			run(ids, 0, n - 1, depthOf(n));
 		}

@@ -4,6 +4,7 @@ import crossbyte.ds.IdList;
 import crossbyte.errors.ArgumentError;
 import crossbyte.io.ByteArray;
 import crossbyte.io.ByteArrayOutput;
+import crossbyte.rpc.RPCPatchTest.PatchWide;
 import crossbyte.rpc._internal.RPCOps;
 import crossbyte.rpc._internal.RPCWire;
 import crossbyte.utils.Hash;
@@ -385,6 +386,105 @@ class RPCMapPatchTest extends utest.Test {
 		Assert.equals(FUZZ_HASH, Hash.fnv1a32(bytes));
 	}
 
+
+	/**
+		The changes from one frame to the next, worked out once as the frame
+		is made, give every observer the patch comparing would: those that
+		hold the frame before, and those further behind, for whom they are
+		ignored. Values that have not changed are the frame before's own.
+	**/
+	public function testChangesWorkedOutOnceMakeThePatchesComparingMakes():Void {
+		Assert.equals(0, changesAgainstComparing(RPCCodecs.of(MapRemote), (value, next) -> {
+			value.x = next(400);
+			if (next(2) == 0) {
+				value.y = next(400);
+			}
+			if (next(3) == 0) {
+				value.aimSteps = next(60000);
+				value.engineLocked = next(2) == 0;
+			}
+			if (next(5) == 0) {
+				value.controls = next(200);
+				value.engineHeat = next(300);
+			}
+		}, 31), "a patch from the changes was not the patch comparing makes");
+		// Past 32 fields, the changes keep the high ones too.
+		Assert.equals(0, changesAgainstComparing(RPCCodecs.of(PatchWide), (value, next) -> {
+			for (_ in 0...1 + next(3)) {
+				final n:Int = next(40);
+				Reflect.setField(value, "f" + (n < 10 ? "0" : "") + n, next(1000));
+			}
+		}, 32), "a wide patch from the changes was not the patch comparing makes");
+	}
+
+	public function testAnEntryTheChangesDoNotNameIsNotCompared():Void {
+		final codec = RPCCodecs.of(MapShip);
+		final before = world([1 => ship(1, 0), 2 => ship(2, 0)]);
+		final after = world([1 => ship(1, 5), 2 => ship(2, 0)]);
+		final changes = new RPCMapChanges(codec);
+		// Begun, and nothing compared: they say nothing changed, and are taken at their word.
+		changes.begin(before, after);
+		final patch = new RPCMapPatch(codec);
+		Assert.equals(0, patch.diffKeys(before, ids([1, 2]), after, ids([1, 2]), changes).updatedCount);
+		Assert.isTrue(changes.compare(1, before.get(1), after.get(1)));
+		Assert.isFalse(changes.compare(2, before.get(2), after.get(2)));
+		Assert.equals(1, changes.count);
+		Assert.isTrue(changes.changed(1));
+		Assert.isFalse(changes.changed(2));
+		patch.diffKeys(before, ids([1, 2]), after, ids([1, 2]), changes);
+		Assert.equals(1, patch.updatedCount);
+		Assert.equals(1, patch.updatedKey(0));
+		// Between two other maps they are ignored, and the values compared.
+		final older = copyOf(before);
+		changes.begin(before, after);
+		Assert.equals(1, patch.diffKeys(older, ids([1, 2]), after, ids([1, 2]), changes).updatedCount);
+		changes.clear();
+		Assert.isNull(changes.from);
+		Assert.equals(1, patch.diffKeys(before, ids([1, 2]), after, ids([1, 2]), changes).updatedCount);
+		Assert.raises(() -> changes.compare(1, before.get(1), after.get(1)), ArgumentError);
+		Assert.raises(() -> new RPCMapChanges<MapShip>(null), ArgumentError);
+	}
+
+	public function testChangesHoldAsManyEntriesAsChangeAndEmptyForTheNextFrames():Void {
+		final codec = RPCCodecs.of(MapShip);
+		final before = new IntMap<MapShip>();
+		final after = new IntMap<MapShip>();
+		for (key in 0...500) {
+			before.set(key * 7 - 1000, ship(key, 0));
+			after.set(key * 7 - 1000, ship(key, key % 2));
+		}
+		final changes = new RPCMapChanges(codec);
+		changes.between(before, after);
+		Assert.equals(250, changes.count);
+		var wrong:Int = 0;
+		for (key in 0...500) {
+			if (changes.changed(key * 7 - 1000) != (key % 2 == 1)) {
+				wrong++;
+			}
+		}
+		Assert.equals(0, wrong);
+		Assert.isFalse(changes.changed(3));
+		changes.begin(after, before);
+		Assert.equals(0, changes.count);
+		Assert.isFalse(changes.changed(-993));
+	}
+
+	public function testAPatchsKeysAreItsViewAscendingAndOnce():Void {
+		final frame = world([1 => ship(1, 0), 3 => ship(3, 0), 5 => ship(5, 0), 9 => ship(9, 0)]);
+		final patch = new RPCMapPatch(RPCCodecs.of(MapShip));
+		patch.diffKeys(null, null, frame, ids([5, 3, 5, 9, 1]));
+		Assert.equals("1,3,5,9", patch.keys.toArray().join(","));
+		// Kept, they are the next diff's base keys, which need no sorting.
+		final held = new IdList().copyFrom(patch.keys);
+		Assert.equals(0, patch.diffKeys(frame, held, frame, ids([9, 1, 3, 5])).updatedCount + patch.removedCount + patch.addedCount);
+		final list = ids([1, 2, 2, 3]);
+		crossbyte.rpc._internal.RPCKeys.sortUnique(list);
+		Assert.equals("1,2,3", list.toArray().join(","));
+		final sorted = ids([-4, 0, 7, 70]);
+		crossbyte.rpc._internal.RPCKeys.sortUnique(sorted);
+		Assert.equals("-4,0,7,70", sorted.toArray().join(","));
+	}
+
 	// What every target writes for the random patches above.
 	static inline final FUZZ_BYTES:Int = 12081;
 	static inline final FUZZ_HASH:Int = -174239266;
@@ -392,6 +492,88 @@ class RPCMapPatchTest extends utest.Test {
 	// ------------------------------------------------------------------
 
 	static inline final SHIP_TOKEN:String = "{x:f32,y:f32}";
+
+	/**
+		The patches a world of `V` makes over eighty ticks, each observer's
+		diffed twice, by comparing and from the changes, which the frame
+		works out as it is made: how many differ by a byte.
+	**/
+	static function changesAgainstComparing<V>(codec:RPCCodec<V>, vary:(V, Int->Int) -> Void, first:Int):Int {
+		var seed:Int = first;
+		final next = (bound:Int) -> {
+			seed = (Hash.mul32(seed, 1103515245) + 12345) & 0x7FFFFFFF;
+			return (seed >>> 8) % bound;
+		};
+		final observers:Int = 6;
+		final changes = new RPCMapChanges(codec);
+		final comparing = new RPCMapPatch(codec);
+		final told = new RPCMapPatch(codec);
+		final frames:Array<IntMap<V>> = [];
+		final views:Array<Array<IdList>> = [];
+		final values = new IntMap<V>();
+		var wrong:Int = 0;
+		var known:Int = 0;
+		for (_ in 0...80) {
+			for (key in [for (key in values.keys()) key]) {
+				final roll:Int = next(10);
+				if (roll == 0) {
+					values.remove(key);
+				} else if (roll < 4) {
+					vary(values.get(key), next);
+				}
+			}
+			for (_ in 0...next(6)) {
+				final key:Int = next(3) == 0 ? next(2000000) - 1000000 : next(300);
+				if (!values.exists(key)) {
+					final value:V = codec.make();
+					vary(value, next);
+					values.set(key, value);
+				}
+			}
+			final before:Null<IntMap<V>> = frames.length == 0 ? null : frames[frames.length - 1];
+			final frame = new IntMap<V>();
+			if (before != null) {
+				changes.begin(before, frame);
+			}
+			for (key => value in values) {
+				final was:Null<V> = before == null ? null : before.get(key);
+				frame.set(key, was != null && !changes.compare(key, was, value) ? was : codec.copy(value, codec.make()));
+			}
+			known += changes.count;
+			frames.push(frame);
+			final seeing:Array<IdList> = [];
+			for (_ in 0...observers) {
+				final view = new IdList();
+				for (key in frame.keys()) {
+					if (next(3) != 0) {
+						view.push(key);
+						if (next(9) == 0) {
+							view.push(key);
+						}
+					}
+				}
+				seeing.push(view);
+			}
+			views.push(seeing);
+			if (before == null) {
+				continue;
+			}
+			for (o in 0...observers) {
+				// Most hold the frame before; some are further behind.
+				final back:Int = next(4) == 0 ? 1 + next(Std.int(Math.min(frames.length - 1, 5))) : 1;
+				final at:Int = frames.length - 1 - back;
+				final a = new ByteArray();
+				final b = new ByteArray();
+				comparing.diffKeys(frames[at], views[at][o], frame, seeing[o]).write(a);
+				told.diffKeys(frames[at], views[at][o], frame, seeing[o], changes).write(b);
+				if (a.length != b.length || (a : Bytes).sub(0, a.length).compare((b : Bytes).sub(0, b.length)) != 0) {
+					wrong++;
+				}
+			}
+		}
+		// The changes were not all empty.
+		return known == 0 ? -1 : wrong;
+	}
 
 	static function ship(x:Float, y:Float):MapShip {
 		final s = new MapShip();
