@@ -307,6 +307,9 @@ class TestSuites {
 		// Also in PortableSuite: what waits unsent, its water marks, and an
 		// overflow told as one.
 		runner.addCase(new crossbyte.net.NetConnectionOutputTest());
+		// Natively: a pass's writes to many TCP connections in one batch, from
+		// the runtime's sending threads (CrossByte.sendThreads).
+		runner.addCase(new crossbyte.net.SendBatchTest());
 		// Also in PortableSuite: what each end has sent and received, over each transport.
 		runner.addCase(new crossbyte.net.NetConnectionCountersTest());
 		runner.addCase(new crossbyte.net.NetConnectionSchemeTest());

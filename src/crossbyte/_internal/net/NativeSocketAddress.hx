@@ -23,6 +23,17 @@ extern class NativeSocketAddress {
 		which says nothing about this socket: nothing was received, and more
 		may be waiting.
 	**/
+	/**
+		Writes to many stream sockets at once, for `SendBatch`: entry i is
+		`spans[3i + 1]` bytes of `datas[i]` (a BytesData) from `spans[3i]`, to
+		`sockets[i]`, written as `trySend` writes, again while the socket
+		takes them; what it came to is left in `spans[3i + 2]`: the bytes
+		taken, -1 for none taken and no room, -2 for a failed write. With
+		`threads` above 0 and enough entries, that many of the process's
+		sending threads share the writes with the caller's. Answers how many
+		of the writes the sending threads made.
+	**/
+	@:native("crossbyte_stream_send_batch") public static function sendStreams(sockets:Array<Dynamic>, datas:Array<Dynamic>, spans:Array<Int>, count:Int, threads:Int):Int;
 	@:native("crossbyte_socket_try_send") public static function trySend(socket:Dynamic, buffer:haxe.io.BytesData, position:Int, length:Int):Int;
 	@:native("crossbyte_socket_try_recv") public static function tryRecv(socket:Dynamic, buffer:haxe.io.BytesData, position:Int, length:Int):Int;
 	@:native("crossbyte_socket_try_send_to") public static function trySendTo(socket:Dynamic, buffer:haxe.io.BytesData, position:Int, length:Int, address:Dynamic):Int;

@@ -960,7 +960,7 @@ private class NetConnectionAdapter extends NetConnectionBase implements INetConn
 
 @:access(crossbyte.net.Socket)
 @:allow(crossbyte.net.NetConnection)
-private class TCPConnection extends NetConnectionBase implements INetConnection implements crossbyte.core._internal.PassFlush {
+private class TCPConnection extends NetConnectionBase implements INetConnection implements #if (cpp && !macro) crossbyte.core._internal.PassSend #else crossbyte.core._internal.PassFlush #end {
 	public var remoteAddress(get, never):String;
 	public var remotePort(get, never):Int;
 	public var localAddress(get, never):String;
@@ -1180,7 +1180,13 @@ private class TCPConnection extends NetConnectionBase implements INetConnection 
 		if (runtime != null && !@:privateAccess runtime.__didExit && CrossByte.__currentOrNull() == runtime
 			&& !(__socket.outputOverflowPolicy == THROW && __socket.maxOutputBufferSize > 0)) {
 			__passFlushQueued = true;
+			#if (cpp && !macro)
+			// With the pass's other connections' writes, from the runtime's
+			// sending threads where it has them.
+			@:privateAccess runtime.__queuePassSend(this);
+			#else
 			@:privateAccess runtime.__queuePassFlush(this);
+			#end
 			return;
 		}
 		this.flush();
@@ -1206,6 +1212,43 @@ private class TCPConnection extends NetConnectionBase implements INetConnection 
 		// marks watch, asked once a pass rather than at every send.
 		__noteOutput();
 	}
+
+	#if (cpp && !macro)
+	// Whether the write gathered into the pass's batch failed, as `flush`
+	// would have thrown, which `__flushPass` ignores and goes no further.
+	@:noCompletion private var __passFailed:Bool = false;
+
+	/**
+		What `send` wrote, put in the runtime's batch to go with the pass's
+		other connections' writes; see `PassSend`. False for a connection
+		whose socket writes otherwise (TLS, still connecting, full, closed),
+		which the runtime flushes with `__flushPass` instead.
+	**/
+	@:noCompletion public function __gatherPass(batch:crossbyte._internal.socket.SendBatch):Bool {
+		if (__socket == null || __socket.__socket == null || !__socket.__gatherFlush(batch, this)) {
+			return false;
+		}
+		__passFlushQueued = false;
+		return true;
+	}
+
+	/** What the system took of the gathered write; see `PassSend`. **/
+	@:noCompletion public function __settlePass(took:Int):Void {
+		__passFailed = __socket.__settleFlush(took);
+	}
+
+	/** The rest of `__flushPass`, once the batch has been taken in. **/
+	@:noCompletion public function __passSent():Void {
+		final failed:Bool = __passFailed;
+		__passFailed = false;
+		if (!failed && __socket.__socket != null) {
+			try {
+				@:privateAccess __socket.__enforceOutputLimit();
+			} catch (_:Dynamic) {}
+		}
+		__noteOutput();
+	}
+	#end
 
 	public inline function writeBytes(bytes:ByteArray, offset:Int = 0, length:Int = 0):Void {
 		__writeBytes(bytes, offset, length);
