@@ -44,6 +44,7 @@ class PortableSuite {
 		runner.addCase(new crossbyte._internal.quic.tls.QuicTlsKeyScheduleTest());
 		runner.addCase(new crossbyte._internal.quic.tls.QuicTlsHandshakeTest());
 		runner.addCase(new crossbyte._internal.quic.QuicConnectionTest());
+		runner.addCase(new crossbyte._internal.quic.QuicFuzzTest());
 		runner.addCase(new crossbyte._internal.quic.QuicEndpointTest());
 		// HTTP/3 on it.
 		runner.addCase(new crossbyte._internal.http.h3.qpack.QpackTest());

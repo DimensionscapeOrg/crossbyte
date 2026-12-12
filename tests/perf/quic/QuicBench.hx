@@ -15,6 +15,7 @@ import haxe.io.Bytes;
 	```
 	QuicBench cpu             a packet's cost, the datagrams handed straight across
 	QuicBench profile [file]  where it goes, built with -D HXCPP_PROFILER
+	QuicBench soak [MB] [%]   2 GB with 1% of packets lost both ways: what is held stays flat
 	QuicBench loss            5 MB over a simulated network, at several loss rates
 	QuicBench link            and over one with a bottleneck and its queue
 	```
@@ -63,6 +64,8 @@ class QuicBench {
 				#else
 				say("build with -D HXCPP_PROFILER");
 				#end
+			case "soak":
+				soak(Sys.args().length > 1 ? Std.parseInt(Sys.args()[1]) : 2000, Sys.args().length > 2 ? Std.parseInt(Sys.args()[2]) : 1);
 			case "loss":
 				loss();
 			case "link":
@@ -144,6 +147,98 @@ class QuicBench {
 		var took:Float = haxe.Timer.stamp() - started;
 		say('cpu: $megabytes MB in ${round(took, 2)} s, ${Math.round(megabytes / took)} MB/s, $packets packets and $acks acks: '
 			+ '${round(took * 1e6 / packets, 2)} us a packet, sealed, opened and acknowledged; window ${n.client.recovery.congestionWindow}');
+	}
+
+	/**
+		`megabytes` from the client to the server as in `cpu`, with 1% of the
+		datagrams either way dropped, reporting every 200 MB what each side
+		holds: the heap after a full collection, the client's sent packets not
+		yet settled, the server's received packet number ranges and the bytes
+		its stream holds unread.
+	**/
+	static function soak(megabytes:Int, lossPercent:Int):Void {
+		var n:QuicNetwork = network(16777216.0, 1);
+		n.delay = 0.0;
+		if (!n.run(() -> n.client.handshakeConfirmed && n.server != null && n.server.handshakeConfirmed, 5.0)) {
+			say("no handshake");
+			return;
+		}
+		var total:Float = megabytes * 1048576.0;
+		var got:Float = 0.0;
+		var sink:Bytes = Bytes.alloc(65536);
+		var reading:Null<QuicStream> = null;
+		n.server.onStream = (s) -> {
+			reading = s;
+			s.onReadable = (s) -> {
+				while (true) {
+					var read:Int = s.read(sink, 0, sink.length);
+					if (read == 0) {
+						break;
+					}
+					got += read;
+				}
+			};
+		};
+		var block:Bytes = Bytes.alloc(65536);
+		var s:QuicStream = n.client.openStream(true);
+		var left:Float = total;
+		var out:Bytes = Bytes.alloc(1500);
+		var clock:Float = n.now;
+		var seed:Int = 7;
+		var lose:Void->Bool = () -> {
+			seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+			return (seed >>> 8) % 100 < lossPercent;
+		};
+		var next:Float = 0.0;
+		var started:Float = haxe.Timer.stamp();
+		while (got < total) {
+			while (left > 0 && s.unsent < 262144) {
+				s.write(block, 0, block.length);
+				left -= block.length;
+			}
+			clock += 0.001;
+			for (_ in 0...1000) {
+				var length:Int = n.client.send(out, clock);
+				if (length <= 0) {
+					break;
+				}
+				if (!lose()) {
+					n.server.receive(out, 0, length, clock);
+				}
+			}
+			while (true) {
+				var length:Int = n.server.send(out, clock);
+				if (length <= 0) {
+					break;
+				}
+				if (!lose()) {
+					n.client.receive(out, 0, length, clock);
+				}
+			}
+			if (n.client.timeout() > 0 && clock >= n.client.timeout()) {
+				n.client.onTimeout(clock);
+			}
+			if (n.server.timeout() > 0 && clock >= n.server.timeout()) {
+				n.server.onTimeout(clock);
+			}
+			if (got >= next) {
+				next += 200 * 1048576.0;
+				var heap:Float = 0.0;
+				#if cpp
+				cpp.vm.Gc.run(true);
+				heap = cpp.vm.Gc.memInfo64(cpp.vm.Gc.MEM_INFO_USAGE);
+				#end
+				var unread:Int = reading == null ? 0 : @:privateAccess reading.__recv.buffered;
+				say('soak: ${Math.round(got / 1048576)} MB, heap ${round(heap / 1048576, 1)} MB, unsettled ${n.client.recovery.sent[2].count}, '
+					+ 'ranges ${@:privateAccess n.server.__received[2].count}, unread $unread, held to send ${@:privateAccess s.__send.buffered}, '
+					+ 'window ${n.client.recovery.congestionWindow}');
+			}
+			if (clock - n.now > 3600) {
+				say("soak: stalled");
+				return;
+			}
+		}
+		say('soak: ${megabytes} MB in ${round(haxe.Timer.stamp() - started, 1)} s');
 	}
 
 	/** 5 MB to the server over 10 ms each way, as `ci/quic-interop` runs it. **/

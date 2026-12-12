@@ -121,7 +121,8 @@ final class TlsClientHello {
 						var nameLength:Int = x.u16();
 						var at:Int = x.take(nameLength);
 						if (!x.failed && type == 0 && hello.serverName == null) {
-							hello.serverName = bytes.getString(at, nameLength);
+							// The client's bytes, not always text: U+FFFD where they are not.
+							hello.serverName = crossbyte._internal.Utf8.stringOf(bytes, at, nameLength);
 						}
 					}
 					TlsHandshake.finish(x, "server_name");
@@ -198,7 +199,7 @@ final class TlsClientHello {
 			}
 			var at:Int = x.take(nameLength);
 			if (!x.failed) {
-				out.push(x.bytes.getString(at, nameLength));
+				out.push(crossbyte._internal.Utf8.stringOf(x.bytes, at, nameLength));
 			}
 		}
 		TlsHandshake.finish(x, "application_layer_protocol_negotiation");

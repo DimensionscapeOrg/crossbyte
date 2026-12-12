@@ -61,6 +61,9 @@ final class QuicRecovery {
 	public var onAcked:Null<(space:Int, packet:QuicSentPacket) -> Void> = null;
 	public var onLost:Null<(space:Int, packet:QuicSentPacket) -> Void> = null;
 
+	// The 1-RTT packet numbers most recently skipped, never sent: an ACK of one is a lie.
+	@:noCompletion private final __skipped:Array<Float> = [];
+
 	// What the ACK being read acknowledged, and what it showed lost, oldest first.
 	@:noCompletion private final __acked:Array<QuicSentPacket> = [];
 	@:noCompletion private final __lost:Array<QuicSentPacket> = [];
@@ -92,6 +95,24 @@ final class QuicRecovery {
 		return congestion.sendTime(congestion.maxDatagramSize, hasRttSample ? smoothedRtt : 0.0, now);
 	}
 
+	/**
+		`packetNumber`, the next in `space`, is skipped: never sent, so a peer
+		that acknowledges it is acknowledging what it never received, as one
+		that inflates its acknowledgements to speed its sender up would (RFC
+		9000 §21.4). The last few are remembered.
+	**/
+	public function skip(space:Int, packetNumber:Float):Void {
+		sent[space].skip(packetNumber);
+		__skipped.push(packetNumber);
+		if (__skipped.length > 8) {
+			__skipped.shift();
+		}
+	}
+
+	@:noCompletion private inline function __isSkipped(packetNumber:Float):Bool {
+		return __skipped.indexOf(packetNumber) >= 0;
+	}
+
 	public function onPacketSent(space:Int, packet:QuicSentPacket, now:Float):Void {
 		sent[space].push(packet);
 		if (packet.inFlight) {
@@ -108,11 +129,21 @@ final class QuicRecovery {
 	/**
 		Applies an ACK frame received in `space`, its delay already in seconds.
 		`nextPacketNumber` is the next this side would send there: an ACK
-		of anything at or past it is false, PROTOCOL_VIOLATION.
+		of anything at or past it, or of a number skipped, is false,
+		PROTOCOL_VIOLATION.
 	**/
 	public function onAckReceived(space:Int, frame:QuicFrame, ackDelay:Float, nextPacketNumber:Float, now:Float):Bool {
 		if (frame.largestAcknowledged >= nextPacketNumber) {
 			return false;
+		}
+		if (space == 2 && __skipped.length > 0) {
+			for (s in __skipped) {
+				for (i in 0...frame.ackRangeCount) {
+					if (s <= frame.ackRanges[i * 2] && s >= frame.ackRanges[i * 2 + 1]) {
+						return false;
+					}
+				}
+			}
 		}
 		if (frame.largestAcknowledged > largestAcked[space]) {
 			largestAcked[space] = frame.largestAcknowledged;
@@ -304,7 +335,7 @@ final class QuicRecovery {
 		var start:Float = -1.0;
 		var next:Float = -1.0;
 		for (p in lost) {
-			if (p.packetNumber != next) {
+			if (p.packetNumber != next && !(p.packetNumber == next + 1 && __isSkipped(next))) {
 				// One between this and the last was not lost.
 				start = -1.0;
 			}

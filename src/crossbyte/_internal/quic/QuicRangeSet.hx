@@ -19,6 +19,9 @@ final class QuicRangeSet {
 
 	public var maxRanges:Int;
 
+	/** Where the lowest range kept began when `maxRanges` last dropped any, or -1: what lay below is forgotten. **/
+	public var droppedBelow(default, null):Float = -1.0;
+
 	public function new(maxRanges:Int = 0) {
 		this.maxRanges = maxRanges;
 	}
@@ -173,6 +176,7 @@ final class QuicRangeSet {
 	@:noCompletion private function __bound():Void {
 		if (maxRanges > 0 && count > maxRanges) {
 			ranges.splice(0, (count - maxRanges) * 2);
+			droppedBelow = ranges[0];
 		}
 	}
 }

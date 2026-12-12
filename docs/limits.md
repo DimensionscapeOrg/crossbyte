@@ -431,6 +431,32 @@ same limits, into copies of its parts, so a form read that way takes twice its b
 64 KiB and 100 lines besides. `phpMaxExchanges` (64) bounds the requests a runtime has with its PHP backend at once;
 more wait their turn within `phpTimeout`, and past 1,024 waiting a request is refused.
 
+### What QUIC holds for HTTP/3
+
+An HTTP/3 connection is QUIC, over one UDP socket for the server's port. Beyond the HTTP/2 limits above, its QUIC
+connections bound what a peer can make them hold, at these values for now:
+
+| On each connection | Bound | What happens past it |
+| --- | --- | --- |
+| request bodies arriving | 1 MiB across the connection, 256 KiB on each stream | nothing: QUIC's flow control gives a peer no room for more, in order or not |
+| requests at once | 100, and 3 unidirectional streams | the peer waits for room |
+| handshake data out of order | 64 KiB | the connection closes, `CRYPTO_BUFFER_EXCEEDED` |
+| packet numbers remembered | 32 ranges | older ones count as received, so a replayed packet is dropped |
+| connection IDs | 4 from each side | the connection closes, `CONNECTION_ID_LIMIT_ERROR` |
+| path checks (`PATH_CHALLENGE`) waiting for an answer | 8 | the rest go unanswered |
+| silence | 30 s | the connection ends |
+
+A peer that acknowledges packets it never received, as one would to make the server send faster, is caught: now and
+then a packet number is left out, and an acknowledgement of one closes the connection with `PROTOCOL_VIOLATION`. One
+that acknowledges nothing is sent less and less: its window falls to two packets, and each probe waits twice as long
+as the last.
+
+| For an address not yet proved | Bound |
+| --- | --- |
+| what is sent to it before it shows it receives there | 3 times what came from it (RFC 9000 §8) |
+| handshakes in progress before a new client must prove its address first (Retry) | 256 |
+| stateless resets the endpoint sends | 100 a second |
+
 ## Reliable UDP servers
 
 A `ReliableDatagramServerSocket` opens a session for a CONNECT, on the strength of a source address any sender can

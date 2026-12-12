@@ -102,7 +102,7 @@ final class TlsCertificateNames {
 								return null;
 							}
 							if (item.tag == 0x82) {
-								names.dns.push(der.getString(item.start, item.end - item.start));
+								names.dns.push(crossbyte._internal.Utf8.stringOf(der, item.start, item.end - item.start));
 							} else if (item.tag == 0x87) {
 								names.addresses.push(der.sub(item.start, item.end - item.start));
 							}

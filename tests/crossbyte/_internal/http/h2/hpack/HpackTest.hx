@@ -15,6 +15,17 @@ import utest.Assert;
 class HpackTest extends utest.Test {
 	// ---------------------------------------------------------- primitives
 
+	public function testAFieldThatIsNotUtf8IsReadAnyway():Void {
+		// A literal field without indexing: name "x", value FF 80 "A", bytes
+		// a field may hold (obs-text) and that are no UTF-8. JavaScript's
+		// getString threw on them.
+		var block:Bytes = Bytes.ofHex("000178" + "03ff8041");
+		var headers:Array<HpackHeader> = new HpackDecoder().decode(block);
+		Assert.equals(1, headers.length);
+		Assert.equals("x", headers[0].name);
+		Assert.isTrue(StringTools.endsWith(headers[0].value, "A"), 'read as ${headers[0].value}');
+	}
+
 	public function testPrefixCodedIntegersMatchTheAppendixCExamples():Void {
 		// C.1.1: 10 in a 5-bit prefix fits inside the prefix.
 		Assert.equals("0a", hex(encodeInteger(10, 5, 0x00)));
