@@ -163,6 +163,16 @@ class QuicConnection {
 	@:allow(crossbyte._internal.quic.QuicEndpoint)
 	@:noCompletion private var __onTimer:Null<Void->Void> = null;
 
+	// The socket address `sendAddress` and `sendPort` resolved to, kept for the next datagram.
+	@:allow(crossbyte._internal.quic.QuicEndpoint)
+	@:noCompletion private var __target:Dynamic = null;
+
+	@:allow(crossbyte._internal.quic.QuicEndpoint)
+	@:noCompletion private var __targetAddress:Null<String> = null;
+
+	@:allow(crossbyte._internal.quic.QuicEndpoint)
+	@:noCompletion private var __targetPort:Int = 0;
+
 	@:allow(crossbyte._internal.quic.QuicEndpoint)
 	@:noCompletion private var __handshaking:Bool = false;
 

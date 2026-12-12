@@ -14,6 +14,7 @@ import haxe.io.Bytes;
 
 	```
 	QuicBench cpu             a packet's cost, the datagrams handed straight across
+	QuicBench profile [file]  where it goes, built with -D HXCPP_PROFILER
 	QuicBench loss            5 MB over a simulated network, at several loss rates
 	QuicBench link            and over one with a bottleneck and its queue
 	```
@@ -53,6 +54,15 @@ class QuicBench {
 				for (_ in 0...3) {
 					cpu(200);
 				}
+			case "profile":
+				// Built with -D HXCPP_PROFILER: where a packet's time goes, by function.
+				#if HXCPP_PROFILER
+				cpp.vm.Profiler.start(Sys.args().length > 1 ? Sys.args()[1] : "quic-profile.txt");
+				cpu(200);
+				cpp.vm.Profiler.stop();
+				#else
+				say("build with -D HXCPP_PROFILER");
+				#end
 			case "loss":
 				loss();
 			case "link":
