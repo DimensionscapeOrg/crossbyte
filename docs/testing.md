@@ -11,7 +11,7 @@ run from the repository root. A checkout needs CrossByte registered as a develop
 | interpreter | `haxe ci/interp-tests.hxml` | (runs as it builds) |
 | native, Windows | `haxe ci/native-tests.hxml` | `export/ci-native-tests/NativeSmokeMain.exe` |
 | native, Linux and macOS | `haxe ci/posix-native-tests.hxml` | `export/ci-posix-native/NativeSmokeMain` |
-| jvm | `haxe ci/jvm-tests.hxml` | `java -jar export/jvm/CrossByteTests.jar` |
+| jvm | `node ci/java-libs.js`, then `haxe ci/jvm-tests.hxml` | `java -jar export/jvm/CrossByteTests.jar` |
 | Node | `haxe ci/js-tests.hxml` | `node export/js-tests/tests.js` |
 | neko | `haxe ci/neko-tests.hxml` | `neko export/neko/CrossByteTests.n` |
 | HashLink | `haxe ci/hl-tests.hxml` | `hl export/hl/CrossByteTests.hl` |

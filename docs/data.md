@@ -6,7 +6,7 @@ JavaScript.
 
 | Database | Where | How |
 | --- | --- | --- |
-| SQLite | natively; php | natively with statements prepared once and their parameters bound; on php through PHP's `sqlite3` extension |
+| SQLite | natively; the jvm; php | natively with statements prepared once and their parameters bound; on the jvm the same, through JDBC and the sqlite-jdbc driver on the class path; on php through PHP's `sqlite3` extension |
 | MySQL, MariaDB | natively; the jvm | natively through hxcpp's bundled client; on the jvm through Connector/J on the class path, without the TLS or limit settings |
 | PostgreSQL | natively; php | natively through libpq, loaded at run time, with bound parameters, statement and connect timeouts and `cancel()`; on php through PDO |
 | MongoDB | hxcpp, the jvm, the interpreter, hl, neko | its wire protocol: OP_MSG, SCRAM, TLS, cursors, transactions |
@@ -16,6 +16,28 @@ JavaScript.
 Natively, SQLite is compiled in: each statement is prepared once and kept, its parameters are bound, rows can be
 read by column with `executeEach`, `openAsync()` runs the connection on a worker, and `cancel()` interrupts a
 statement that is running.
+
+On the jvm, `SQLiteConnection` goes through JDBC to the [sqlite-jdbc](https://github.com/xerial/sqlite-jdbc) driver
+(`org.xerial:sqlite-jdbc`), which carries SQLite itself, built for each platform, inside its jar. CrossByte compiles
+against `java.sql` alone, so it builds without the jar; a program that opens a database needs it on its class path.
+`--java-lib` does that: Haxe copies the jar to a `lib` folder beside the program's jar and names it in the manifest, so
+`java -jar` finds it.
+
+```hxml
+-lib crossbyte
+--java-lib path/to/sqlite-jdbc-3.54.1.0.jar
+--jvm build/Server.jar
+```
+
+There it does what it does natively: each statement is prepared once and kept, its `:name` parameters bound, rows read
+by column with `executeEach`, `openAsync()` runs the connection on a worker, and `cancel()` interrupts a running
+statement, the driver's progress handler stopping one the interrupt reached as it started. Its failures read as the
+native driver's do ("Sqlite error : ...", "Database is busy : ..."), and a text holding a second statement is refused
+as natively, where the driver would run the first and drop the rest. What differs: `inTransaction` is asked of SQLite
+with a `BEGIN` (refused inside a transaction, and otherwise rolled back at once), since JDBC has no
+`sqlite3_get_autocommit`; a statement mixing `:name`s with `?`, `@name` or `$name` parameters has its values written into
+its text for that run; and a connection let go without `close()` stays open until the process ends, where natively the
+collector closes it.
 
 On PHP, `SQLiteConnection` uses PHP's `sqlite3` extension, which has to be enabled in `php.ini`. Connections open
 with `open()`, and a statement's parameters are written into its text as quoted literals. `openAsync()`,
@@ -136,7 +158,7 @@ delete.
 
 ### In SQLite
 
-`SQLiteKVStore` keeps the records in an SQLite table, natively and on PHP:
+`SQLiteKVStore` keeps the records in an SQLite table, natively, on the jvm and on PHP:
 
 ```haxe
 import crossbyte.db.kv.SQLiteKVStore;

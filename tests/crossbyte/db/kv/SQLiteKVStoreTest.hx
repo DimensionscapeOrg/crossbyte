@@ -1,6 +1,6 @@
 package crossbyte.db.kv;
 
-#if (cpp || php)
+#if (cpp || php || jvm)
 import crossbyte.db.kv.KVStoreChecks.bytes;
 import crossbyte.db.kv.KVStoreChecks.text;
 import crossbyte.db.sql.sqlite.SQLiteConnection;
@@ -12,7 +12,7 @@ import sys.FileSystem;
 import utest.Assert;
 
 /**
-	`SQLiteKVStore`, natively and on PHP, where SQLite opens a database: what
+	`SQLiteKVStore`, natively, on the jvm and on PHP, where SQLite opens a database: what
 	every store does (`KVStoreChecks`) on a database in memory, and on files,
 	what only a database on disk shows: a reopen, several connections, the
 	table made once, a stored value past the limit.
@@ -227,7 +227,7 @@ class SQLiteKVStoreTest extends utest.Test {
 		Assert.raises(() -> new SQLiteKVStore(closed), ArgumentError);
 	}
 
-	#if cpp
+	#if (cpp || jvm)
 	public function testCompareAndSetRacesAcrossConnectionsLoseWithoutLosingAWrite():Void {
 		// Threads each with their own connection to one file, adding one to a
 		// counter by compare-and-set: every add lands once.

@@ -9,7 +9,7 @@ import haxe.io.Bytes;
 	order, a page at a time; and transactions.
 
 	`MemoryKVStore` keeps its records in memory, on every target;
-	`SQLiteKVStore` in an SQLite database, natively and on PHP; and
+	`SQLiteKVStore` in an SQLite database, natively, on the jvm and on PHP; and
 	`PostgresKVStore` in PostgreSQL, natively. `KVRepo` reads and writes
 	typed values in any of them through a `KVCodec`, and `AsyncKVStore` and
 	`AsyncKVRepo` run them on worker threads, answering with `Future`s.

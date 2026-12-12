@@ -169,7 +169,7 @@ class DBSupportTest extends utest.Test {
 		Assert.equals("a__DROP_TABLE_t____", connection.__sanitizeSavePoint("a; DROP TABLE t; --"));
 	}
 
-	#if cpp
+	#if (cpp || jvm)
 	public function testAsyncQueueRunsEveryJobInOrderAndClosesCleanly():Void {
 		// The async queue, through the worker thread: the open, each
 		// statement, and the close that stops the worker. A change that made
@@ -209,7 +209,7 @@ class DBSupportTest extends utest.Test {
 	}
 	#end
 
-	#if cpp
+	#if (cpp || jvm)
 	public function testSavepointsNestAndReleaseByNameOrByOmission():Void {
 		// setSavepoint() returns the name it made, so a savepoint made without
 		// a name can be named again, and releaseSavepoint() with no name
@@ -242,7 +242,7 @@ class DBSupportTest extends utest.Test {
 	}
 	#end
 
-	#if cpp
+	#if (cpp || jvm)
 	public function testSQLiteInMemoryOpenPragmasAndQueries():Void {
 		var connection = new SQLiteConnection();
 		Assert.isFalse(connection.connected);
@@ -427,9 +427,9 @@ class DBSupportTest extends utest.Test {
 
 	public function testAFailedSQLiteOpenIsAnIOError():Void {
 		// A failed open is an IOError, whatever failed it. Where there is no
-		// SQLite (the jvm without its JDBC driver, eval) that is the missing
-		// driver: on the jvm the ClassNotFoundException that says so must not
-		// be handed to IOError where a String belongs, a ClassCastException.
+		// SQLite (eval, or the jvm without the sqlite-jdbc driver on its class
+		// path) that is the missing driver, which on the jvm must not be handed
+		// to IOError where a String belongs, a ClassCastException.
 		// Where there is one, it is a database in a directory that does not
 		// exist, not `null`, which names the in-memory database on hl and neko,
 		// whose open succeeds.

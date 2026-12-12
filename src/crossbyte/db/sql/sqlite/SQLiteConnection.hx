@@ -24,6 +24,8 @@ import sys.db.ResultSet;
 import crossbyte.db.sql.sqlite._internal.SQLiteJob;
 #if cpp
 import crossbyte.db.sql.sqlite._internal.NativeSQLiteConnection;
+#elseif jvm
+import crossbyte.db.sql.sqlite._internal.JvmSQLiteConnection;
 #end
 #if !php
 import sys.thread.Deque;
@@ -54,12 +56,13 @@ import haxe.Int64;
 @:access(crossbyte.db.sql.sqlite.SQLiteStatement)
 class SQLiteConnection extends EventDispatcher implements crossbyte.db.ITransactionalConnection {
 	/**
-		Whether a database can be opened here: natively, and on PHP through
-		its `sqlite3` extension, which `open()` needs enabled. On PHP only
-		`open()` is there: `openAsync()`, `executeEach` and interrupting a
-		running statement are native.
+		Whether a database can be opened here: natively; on the jvm through
+		JDBC, which `open()` needs the sqlite-jdbc driver on the class path
+		for; and on PHP through its `sqlite3` extension, which `open()` needs
+		enabled. On PHP only `open()` is there: `openAsync()`, `executeEach`
+		and interrupting a running statement are native and the jvm's.
 	**/
-	public static inline var isSupported:Bool = #if (cpp || php) true; #else false; #end
+	public static inline var isSupported:Bool = #if (cpp || php || jvm) true; #else false; #end
 
 	@:noCompletion private static inline var DEFAULT_CACHE_SIZE:Int = 2000;
 	// What the worker decides of a job a cancel() may have overtaken.
@@ -115,7 +118,9 @@ class SQLiteConnection extends EventDispatcher implements crossbyte.db.ITransact
 		Whether a transaction is open. On cpp this is SQLite's own answer
 		(`sqlite3_get_autocommit`), so a transaction begun as SQL text
 		(`request("BEGIN")`) counts, and one SQLite rolled back by itself
-		after an error does not.
+		after an error does not. On the jvm it is SQLite's answer too, asked
+		in SQL: a `BEGIN`, which SQLite refuses inside a transaction, and
+		otherwise rolls back at once.
 	**/
 	public var inTransaction(get, null):Bool;
 	public var lastInsertRowId(get, null):Float;
@@ -261,6 +266,10 @@ class SQLiteConnection extends EventDispatcher implements crossbyte.db.ITransact
 	#if cpp
 	// The same object as __connection, typed, for what only it can answer.
 	@:noCompletion private var __native:NativeSQLiteConnection;
+	#elseif jvm
+	// The same object as __connection, typed: the jvm's answers what the
+	// native one does, but whether a transaction is open.
+	@:noCompletion private var __native:JvmSQLiteConnection;
 	#end
 	@:noCompletion private var __sqlWorker:Worker;
 
@@ -289,6 +298,10 @@ class SQLiteConnection extends EventDispatcher implements crossbyte.db.ITransact
 	// its work on the thread that asks for it: its native connection keeps
 	// a record of its own, with each request as a run.
 	@:noCompletion private var __sqlRuns:cpp.Pointer<cpp.Void> = null;
+	#elseif jvm
+	// The same on the jvm: where the worker publishes its runs and a cancel()
+	// reads them, under the record's mutex.
+	@:noCompletion private var __sqlRuns:crossbyte.db.sql.sqlite._internal.JvmSQLiteConnection.JvmSQLiteRuns = null;
 	#end
 	// On the worker: the statement whose result was left with rows unread
 	// after its last page, until it is read to its end, run again or
@@ -888,10 +901,13 @@ class SQLiteConnection extends EventDispatcher implements crossbyte.db.ITransact
 		runs as usual.
 
 		SQLite takes a whole transaction back when a write inside it is
-		interrupted, and leaves one open otherwise: `inTransaction` says which.
-		On targets other than cpp a statement already running is not
-		interrupted, and finishes first. Does nothing on a connection that is
-		not open.
+		interrupted, and leaves one open otherwise: `inTransaction` says which,
+		natively. On the jvm, which has no progress handler, a statement the
+		call reaches in the instant it starts runs its first step (a write, or
+		one long aggregate) to its end, and is stopped at its next step; and
+		`inTransaction` is what `begin()`, `commit()` and `rollback()` have
+		done. Elsewhere a statement already running is not interrupted, and
+		finishes first. Does nothing on a connection that is not open.
 	**/
 	public function cancel():Void {
 		if (!__isOpen()) {
@@ -925,8 +941,8 @@ class SQLiteConnection extends EventDispatcher implements crossbyte.db.ITransact
 
 	/** Stops the statement running now at its next step, where the target can. **/
 	@:noCompletion private function __interrupt():Void {
-		#if cpp
-		var native:NativeSQLiteConnection = __native;
+		#if (cpp || jvm)
+		var native = __native;
 
 		if (native != null) {
 			native.interrupt();
@@ -967,7 +983,7 @@ class SQLiteConnection extends EventDispatcher implements crossbyte.db.ITransact
 				// Let go of here, before the CLOSE that allows another open
 				// is sent: the next worker's open sets these afresh.
 				__connection = null;
-				#if cpp
+				#if (cpp || jvm)
 				__native = null;
 				#end
 				__inTransaction = false;
@@ -1013,7 +1029,7 @@ class SQLiteConnection extends EventDispatcher implements crossbyte.db.ITransact
 			// Let go of first, so a connection whose close failed is not
 			// reported open, and is not closed a second time.
 			__connection = null;
-			#if cpp
+			#if (cpp || jvm)
 			__native = null;
 			#end
 			__opened = false;
@@ -1056,12 +1072,12 @@ class SQLiteConnection extends EventDispatcher implements crossbyte.db.ITransact
 	/**
 		On a synchronous connection, the count of `cancel()`s so far, read as
 		work is asked for: a `cancel()` made after it stops that work,
-		however far it has got (see `__requestSince`). 0 off cpp, where
-		nothing is stopped.
+		however far it has got (see `__requestSince`). 0 off cpp and the jvm,
+		where nothing is stopped.
 	**/
 	@:noCompletion private inline function __cancelsNow():Int {
-		#if cpp
-		var native:NativeSQLiteConnection = __native;
+		#if (cpp || jvm)
+		var native = __native;
 		return native != null ? native.cancels() : 0;
 		#else
 		return 0;
@@ -1074,8 +1090,8 @@ class SQLiteConnection extends EventDispatcher implements crossbyte.db.ITransact
 		before it starts, as it is prepared, or at its next step.
 	**/
 	@:noCompletion private function __requestSince(sql:String, since:Int):ResultSet {
-		#if cpp
-		var native:NativeSQLiteConnection = __native;
+		#if (cpp || jvm)
+		var native = __native;
 
 		if (native != null) {
 			return native.requestSince(sql, since);
@@ -1093,8 +1109,8 @@ class SQLiteConnection extends EventDispatcher implements crossbyte.db.ITransact
 		written into the text as literals.
 	**/
 	@:noCompletion private function __requestStatement(text:String, parameters:Null<haxe.ds.StringMap<Dynamic>>, since:Int):ResultSet {
-		#if cpp
-		var native:NativeSQLiteConnection = __native;
+		#if (cpp || jvm)
+		var native = __native;
 
 		if (native != null) {
 			return native.requestBound(text, parameters, since);
@@ -1190,7 +1206,7 @@ class SQLiteConnection extends EventDispatcher implements crossbyte.db.ITransact
 	@:noCompletion private function __abandon():Void {
 		var connection:Connection = __connection;
 		__connection = null;
-		#if cpp
+		#if (cpp || jvm)
 		__native = null;
 		#end
 
@@ -1491,6 +1507,8 @@ class SQLiteConnection extends EventDispatcher implements crossbyte.db.ITransact
 		// Here, on the runtime's thread, before the worker it is for: see
 		// __sqlRuns.
 		__sqlRuns = NativeSQLiteConnection.newRuns();
+		#elseif jvm
+		__sqlRuns = new crossbyte.db.sql.sqlite._internal.JvmSQLiteConnection.JvmSQLiteRuns();
 		#end
 		__sqlWorker = new Worker();
 		__sqlWorker.addEventListener(ThreadEvent.COMPLETE, __onSQLWorkerComplete);
@@ -1510,6 +1528,8 @@ class SQLiteConnection extends EventDispatcher implements crossbyte.db.ITransact
 		var worker:Worker = __sqlWorker;
 		#if cpp
 		var runs:cpp.Pointer<cpp.Void> = __sqlRuns;
+		#elseif jvm
+		var runs = __sqlRuns;
 		#end
 		// Numbers the runs this worker publishes; 0 is none.
 		var run:Int = 0;
@@ -1570,6 +1590,21 @@ class SQLiteConnection extends EventDispatcher implements crossbyte.db.ITransact
 			} else {
 				verdict = count == job.gen ? JOB_RUNS : __verdict(job);
 			}
+			#elseif jvm
+			// The same under the record's mutex, which a cancel() holds while
+			// it stops a run: published, then the count read.
+			var count:Int;
+
+			if (runs != null) {
+				runs.mutex.acquire();
+				runs.current = run;
+				count = __cancelGen;
+				runs.mutex.release();
+			} else {
+				count = __cancelGen;
+			}
+
+			var verdict:Int = count == job.gen ? JOB_RUNS : __verdict(job);
 			#else
 			var verdict:Int = __verdict(job);
 			#end
@@ -1579,6 +1614,8 @@ class SQLiteConnection extends EventDispatcher implements crossbyte.db.ITransact
 				if (runs != null) {
 					NativeSQLiteConnection.unpublish(runs);
 				}
+				#elseif jvm
+				__unpublish(runs);
 				#end
 
 				if (verdict == JOB_CANCELLED) {
@@ -1598,6 +1635,8 @@ class SQLiteConnection extends EventDispatcher implements crossbyte.db.ITransact
 			if (runs != null) {
 				NativeSQLiteConnection.unpublish(runs);
 			}
+			#elseif jvm
+			__unpublish(runs);
 			#end
 		}
 
@@ -1821,13 +1860,23 @@ class SQLiteConnection extends EventDispatcher implements crossbyte.db.ITransact
 	@:noCompletion private inline function __countCancel():Void {
 		#if cpp
 		untyped __cpp__("_hx_atomic_add(&{0}, 1)", __cancelGen);
+		#elseif jvm
+		var runs = __sqlRuns;
+
+		if (runs != null) {
+			runs.mutex.acquire();
+			__cancelGen++;
+			runs.mutex.release();
+		} else {
+			__cancelGen++;
+		}
 		#else
 		__cancelGen++;
 		#end
 	}
 
 	/**
-		On an asynchronous connection on cpp: stops the run under way
+		On an asynchronous connection on cpp and the jvm: stops the run under way
 		(`statement`'s last run, if that is the one, or whatever is under way
 		for null) and never another. SQLite is interrupted, which stops even
 		a single step that runs long, such as counting a whole table; and the
@@ -1837,8 +1886,11 @@ class SQLiteConnection extends EventDispatcher implements crossbyte.db.ITransact
 		the interrupt lands in the run it was meant for or before the next one
 		starts, where SQLite clears it, unless the run it was meant for left
 		its statement part way through its rows: what reads them next is
-		stopped instead. Nothing to do anywhere else: off cpp nothing stops
-		work under way.
+		stopped instead. The jvm has no progress handler: it stops the run
+		when it is published and has not yet started, and interrupts it at
+		its next step when its first was over before the interrupt reached it
+		(JvmSQLiteConnection). Nothing to do anywhere else: nothing stops work
+		under way there.
 	**/
 	@:noCompletion private function __stopRun(statement:Null<SQLiteStatement>):Void {
 		#if cpp
@@ -1858,8 +1910,40 @@ class SQLiteConnection extends EventDispatcher implements crossbyte.db.ITransact
 		}
 
 		NativeSQLiteConnection.endStop(runs);
+		#elseif jvm
+		var runs = __sqlRuns;
+
+		if (runs == null) {
+			return;
+		}
+
+		// Under the record's mutex, which the worker takes to publish a run:
+		// what is interrupted here is the run under way, and no other.
+		runs.mutex.acquire();
+		var now:Int = runs.current;
+
+		if (now != 0 && (statement == null || now == statement.__runId)) {
+			runs.stopping = now;
+			__interrupt();
+		}
+
+		runs.mutex.release();
 		#end
 	}
+
+	#if jvm
+	/** The worker, as a run ends: nothing is under way, and nothing asked to stop. **/
+	@:noCompletion private static function __unpublish(runs:Null<crossbyte.db.sql.sqlite._internal.JvmSQLiteConnection.JvmSQLiteRuns>):Void {
+		if (runs == null) {
+			return;
+		}
+
+		runs.mutex.acquire();
+		runs.current = 0;
+		runs.stopping = 0;
+		runs.mutex.release();
+	}
+	#end
 
 	#if cpp
 	/**
@@ -1891,6 +1975,8 @@ class SQLiteConnection extends EventDispatcher implements crossbyte.db.ITransact
 			__sqlRuns = null;
 			NativeSQLiteConnection.freeRuns(runs);
 		}
+		#elseif jvm
+		__sqlRuns = null;
 		#end
 	}
 
@@ -1901,8 +1987,8 @@ class SQLiteConnection extends EventDispatcher implements crossbyte.db.ITransact
 		that other statement's rows.
 	**/
 	@:noCompletion private inline function __settle():Void {
-		#if cpp
-		var native:NativeSQLiteConnection = __native;
+		#if (cpp || jvm)
+		var native = __native;
 
 		if (native != null) {
 			native.settle();
@@ -1960,8 +2046,8 @@ class SQLiteConnection extends EventDispatcher implements crossbyte.db.ITransact
 		to read to its end first.
 	**/
 	@:noCompletion private function __letGo(result:ResultSet):Void {
-		#if cpp
-		var native:NativeSQLiteConnection = __native;
+		#if (cpp || jvm)
+		var native = __native;
 
 		if (result != null && native != null) {
 			native.discard(result);
@@ -1976,6 +2062,10 @@ class SQLiteConnection extends EventDispatcher implements crossbyte.db.ITransact
 			// asynchronous connection's record of its runs, and a
 			// synchronous one's own record of its requests.
 			__native = NativeSQLiteConnection.open(path, __async ? __sqlRuns : null);
+			__connection = __native;
+			#elseif jvm
+			// JDBC, through sqlite-jdbc; see JvmSQLiteConnection.
+			__native = JvmSQLiteConnection.open(path, __async ? __sqlRuns : null);
 			__connection = __native;
 			#elseif php
 			// PHP's runs a statement with no result columns again when its
@@ -2072,7 +2162,7 @@ class SQLiteConnection extends EventDispatcher implements crossbyte.db.ITransact
 
 	/** Whether a transaction is open, asked of SQLite where the target can. **/
 	@:noCompletion private function __transactionOpen():Bool {
-		#if cpp
+		#if (cpp || jvm)
 		if (__native != null) {
 			try {
 				return !__native.autocommit;
@@ -2132,8 +2222,12 @@ class SQLiteConnection extends EventDispatcher implements crossbyte.db.ITransact
 		return Math.isNaN(parsed) ? 0 : parsed;
 	}
 
-	/** `pages` of `pageSize` bytes, in bytes: multiplied as a Float, never in 32 bits. **/
-	@:noCompletion private static inline function __bytesOf(pageSize:Float, pages:Float):Int64 {
+	/**
+		`pages` of `pageSize` bytes, in bytes: multiplied as a Float, never in
+		32 bits. Not inline: the jvm multiplied two Int arguments of an inlined
+		call as Ints, and 65536 pages of 49152 bytes read back negative.
+	**/
+	@:noCompletion private static function __bytesOf(pageSize:Float, pages:Float):Int64 {
 		return Int64.fromFloat(pageSize * pages);
 	}
 

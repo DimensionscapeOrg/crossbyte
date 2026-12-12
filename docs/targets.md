@@ -108,9 +108,13 @@ Not proven: it needs a Mac to build and run on. Expect to need:
 ## JVM
 
 Each runtime is a thread, and they run at once. MySQL goes through Connector/J on the class path, without the TLS or
-limit settings of the native client. Reliable UDP encryption uses CrossByte's own ChaCha20-Poly1305, since Java 8
-has none. ALPN, and so HTTP/2 over TLS, works natively and on the jvm only. HTTP/3 works on both, client and server,
-and on Node for a server; Java 8 has neither X25519 nor ChaCha20-Poly1305, so there it offers P-256 and AES.
+limit settings of the native client. SQLite goes through the sqlite-jdbc driver on the class path, with what the native
+driver has: statements kept and bound, `executeEach`, `openAsync()` and `cancel()`; [data.md](data.md#sqlite) says what
+differs. Reliable UDP encryption uses CrossByte's own ChaCha20-Poly1305, since Java 8 has none, and `Argon2id`
+CrossByte's own Argon2id, since no JDK has one: its hashes verify natively and the native ones here, and a verify at the
+interactive limits takes about 70 ms where libsodium takes about 35. ALPN, and so HTTP/2 over TLS, works natively and on
+the jvm only. HTTP/3 works on both, client and server, and on Node for a server; Java 8 has neither X25519 nor
+ChaCha20-Poly1305, so there it offers P-256 and AES.
 
 A TCP, UDP or reliable UDP message allocates nothing on a runtime's side, under Java 8 and from Java 11, but for one
 thing in the JDK: its selector boxes the descriptor of each socket it finds ready once the number is past 127, as a

@@ -232,8 +232,8 @@ class SchemaMigrator<T> {
 	 * migration cannot fail with SQLITE_BUSY part way through, and is rolled
 	 * back if it fails. There is no lock across the run: a database file is
 	 * not shared between hosts, and processes on one host should not migrate
-	 * it at the same time. Natively and on PHP, where `SQLiteConnection`
-	 * opens a database.
+	 * it at the same time. Natively, on the jvm and on PHP, where
+	 * `SQLiteConnection` opens a database.
 	 *
 	 * @param tableName The bookkeeping table; `DEFAULT_TABLE_NAME` unless
 	 *        given.

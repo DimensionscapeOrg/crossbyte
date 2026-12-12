@@ -21,6 +21,29 @@ All notable changes to CrossByte will be documented in this file.
   `multipart/form-data` is answered `415`, one not well formed `400`, and
   one past a limit `413`, with a `MultipartError` saying why.
 
+#### Databases
+
+- SQLite on the jvm. `SQLiteConnection`, `SQLiteStatement`, `SQLiteKVStore`
+  and `SchemaMigrator.sqlite()` run there through JDBC and the sqlite-jdbc
+  driver (`org.xerial:sqlite-jdbc`), which a program puts on its class path
+  with `--java-lib`; CrossByte itself compiles against `java.sql` alone. As
+  natively, statements are prepared once and kept with their `:name`s bound,
+  `executeEach` reads rows by column, `openAsync()` runs on a worker and
+  `cancel()` interrupts a statement that is running, and failures read as
+  the native driver's. `SQLiteConnection.isSupported` is true there. See
+  docs/data.md for what differs. The SQLite suites run on the jvm too: CI
+  fetches the driver with `node ci/java-libs.js`, checked against
+  ci/java-libs.txt.
+
+#### Crypto
+
+- `Argon2id` on the jvm, in Haxe (the JDK has none): hashes made natively,
+  on PHP or on Node verify there, and its hashes verify on them, held to
+  the same fixed vectors as the other three. So a server on the jvm can
+  check the passwords a native one set. A verify at the interactive limits
+  (64 MiB, two passes) takes about 70 ms on a Ryzen 9 9950X, where
+  libsodium takes about 35.
+
 ## 1.2.0 - 2026-12-12
 
 ### Added

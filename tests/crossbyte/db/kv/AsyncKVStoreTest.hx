@@ -257,7 +257,7 @@ class AsyncKVStoreTest extends utest.Test {
 		Assert.raises(() -> new AsyncKVRepo<String>(null, "a/", KVCodecs.text()), ArgumentError);
 	}
 
-	#if cpp
+	#if (cpp || jvm)
 	public function testPooledSQLiteStoresShareOneFile():Void {
 		// Each place in the pool its own connection to the file; jobs from the
 		// runtime adding to a counter by compare-and-set on whichever store
