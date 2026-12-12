@@ -469,6 +469,100 @@ class RPCMapPatchTest extends utest.Test {
 		Assert.isFalse(changes.changed(-993));
 	}
 
+	/**
+		`between` compares only the entries both frames hold: one the second
+		adds is an add, not a change, and one it drops is a removal.
+	**/
+	public function testChangesBetweenFramesThatAddAndDropEntries():Void {
+		final codec = RPCCodecs.of(MapShip);
+		final before = world([1 => ship(1, 0), 2 => ship(2, 0), 3 => ship(3, 0)]);
+		final after = world([1 => ship(1, 5), 2 => ship(2, 0), 4 => ship(4, 0)]);
+		final changes = new RPCMapChanges(codec);
+		changes.between(before, after);
+		Assert.equals(1, changes.count);
+		Assert.isTrue(changes.changed(1));
+		Assert.isFalse(changes.changed(2));
+		Assert.isFalse(changes.changed(3));
+		Assert.isFalse(changes.changed(4));
+		final told = new RPCMapPatch(codec).diffKeys(before, ids([1, 2, 3]), after, ids([1, 2, 4]), changes);
+		Assert.equals(1, told.updatedCount);
+		Assert.equals(1, told.addedCount);
+		Assert.equals(1, told.removedCount);
+		Assert.isTrue(sameBytes(told, new RPCMapPatch(codec).diffKeys(before, ids([1, 2, 3]), after, ids([1, 2, 4]))));
+	}
+
+	public function testChangesRefuseAMissingFrameOrValue():Void {
+		final frame = world([1 => ship(1, 0)]);
+		final changes = new RPCMapChanges(RPCCodecs.of(MapShip));
+		Assert.raises(() -> changes.begin(null, frame), ArgumentError);
+		Assert.raises(() -> changes.begin(frame, null), ArgumentError);
+		Assert.raises(() -> changes.between(null, frame), ArgumentError);
+		Assert.raises(() -> changes.between(frame, null), ArgumentError);
+		// Refused, they hold no frames.
+		Assert.isNull(changes.from);
+		Assert.isNull(changes.to);
+		changes.begin(frame, frame);
+		Assert.raises(() -> changes.compare(1, null, frame.get(1)), ArgumentError);
+		Assert.raises(() -> changes.compare(1, frame.get(1), null), ArgumentError);
+		Assert.equals(0, changes.count);
+	}
+
+	/**
+		A key compared twice in a frame, as a value that changes twice before
+		the frame is sent is, is one change, of the fields the last comparison
+		found.
+	**/
+	public function testAKeyComparedTwiceIsOneChangeOfTheLastFields():Void {
+		final codec = RPCCodecs.of(MapShip);
+		final before = world([1 => ship(1, 0), 2 => ship(2, 0)]);
+		final after = world([1 => ship(1, 5), 2 => ship(2, 0)]);
+		final changes = new RPCMapChanges(codec);
+		changes.begin(before, after);
+		// First its x differed; then it settled with y different instead.
+		Assert.isTrue(changes.compare(1, before.get(1), ship(9, 0)));
+		Assert.isTrue(changes.compare(1, before.get(1), after.get(1)));
+		Assert.equals(1, changes.count);
+		Assert.isTrue(changes.changed(1));
+		final told = new RPCMapPatch(codec).diffKeys(before, ids([1, 2]), after, ids([1, 2]), changes);
+		Assert.isTrue(sameBytes(told, new RPCMapPatch(codec).diffKeys(before, ids([1, 2]), after, ids([1, 2]))),
+			"the patch did not carry the fields of the last comparison");
+	}
+
+	/**
+		Each `begin` moves the table's mark on, and after four billion frames
+		it comes round to where it started. The table is cleared then, so a
+		slot an entry took the last time round does not count as changed.
+	**/
+	@:access(crossbyte.rpc.RPCMapChanges)
+	public function testChangesStayRightWhenTheirMarkComesRound():Void {
+		final codec = RPCCodecs.of(MapShip);
+		final before = world([1 => ship(1, 0), 5 => ship(5, 0)]);
+		final after = world([1 => ship(1, 0), 5 => ship(5, 5)]);
+		final changes = new RPCMapChanges(codec);
+		// The frame where the mark comes round.
+		changes.__mark = -1;
+		changes.begin(before, after);
+		if (changes.changed(0)) {
+			// Every free slot counts as taken: comparing would never find one.
+			Assert.fail("the table was not cleared when its mark came round");
+			return;
+		}
+		Assert.isTrue(changes.compare(5, before.get(5), after.get(5)));
+		Assert.isFalse(changes.compare(1, before.get(1), after.get(1)));
+		Assert.isTrue(changes.changed(5));
+		// Four billion frames on, it comes round again, to the same mark.
+		changes.__mark = -1;
+		changes.begin(after, before);
+		Assert.equals(0, changes.count);
+		Assert.isFalse(changes.changed(5), "an entry from the last time round counted as changed");
+		Assert.isFalse(changes.changed(0));
+		// And the table goes on working.
+		changes.between(after, before);
+		Assert.equals(1, changes.count);
+		Assert.isTrue(changes.changed(5));
+		Assert.isFalse(changes.changed(1));
+	}
+
 	public function testAPatchsKeysAreItsViewAscendingAndOnce():Void {
 		final frame = world([1 => ship(1, 0), 3 => ship(3, 0), 5 => ship(5, 0), 9 => ship(9, 0)]);
 		final patch = new RPCMapPatch(RPCCodecs.of(MapShip));
@@ -608,6 +702,15 @@ class RPCMapPatchTest extends utest.Test {
 			copy.set(key, RPCCodecs.of(MapShip).copy(value, new MapShip()));
 		}
 		return copy;
+	}
+
+	/** Whether the two patches write the same bytes. **/
+	static function sameBytes<V>(a:RPCMapPatch<V>, b:RPCMapPatch<V>):Bool {
+		final x = new ByteArray();
+		final y = new ByteArray();
+		a.write(x);
+		b.write(y);
+		return x.length == y.length && (x : Bytes).sub(0, x.length).compare((y : Bytes).sub(0, y.length)) == 0;
 	}
 
 	static function ids(values:Array<Int>):IdList {
