@@ -1,0 +1,12 @@
+# A QUIC stream over real UDP on loopback; see QuicUdp.
+-cp src
+--macro crossbyte._internal.macro.StdOverrides.use()
+-lib emitter
+-cp tests
+-cp tests/perf/quic
+-cp tests/perf/realtime
+-lib utest
+-D windows
+-D HXCPP_M64
+-main QuicUdp
+--cpp export/perf-quic-udp

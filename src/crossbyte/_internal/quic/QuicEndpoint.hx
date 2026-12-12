@@ -34,7 +34,7 @@ import haxe.io.Bytes;
 
 	Everything runs on the runtime that made the endpoint.
 **/
-class QuicEndpoint implements DatagramReceiver implements QuicCidIssuer {
+class QuicEndpoint implements DatagramReceiver implements QuicCidIssuer implements crossbyte._internal.net.DatagramSender {
 	/** Seconds a Retry token stays good. **/
 	public static inline var TOKEN_LIFETIME:Float = 10.0;
 
@@ -397,7 +397,7 @@ class QuicEndpoint implements DatagramReceiver implements QuicCidIssuer {
 		for (_ in 0...10000) {
 			var n:Int = c.send(out, haxe.Timer.stamp());
 			if (n > 0) {
-				__transmit(n, c.sendAddress, c.sendPort);
+				__transmitFor(c, n);
 			} else if (!__notifyWritable(c)) {
 				// Nothing to send, and no one waiting for that to write more.
 				break;
@@ -424,6 +424,35 @@ class QuicEndpoint implements DatagramReceiver implements QuicCidIssuer {
 		__busy = busy;
 		return told;
 	}
+
+	/**
+		Sends the first `length` bytes of `__out` for `c`. Natively it goes
+		with the rest of the pass's datagrams from this socket when the pass
+		ends: on Linux many to a system call, and a run to one peer cut up by
+		the kernel from one send (`DatagramSocket.__sendInPass`). The address
+		is resolved once for the connection, not for each datagram.
+	**/
+	@:noCompletion private function __transmitFor(c:QuicConnection, length:Int):Void {
+		#if cpp
+		var address:Null<String> = c.sendAddress;
+		var port:Int = c.sendPort;
+		if (__socket != null && address != null) {
+			if (c.__target == null || c.__targetPort != port || c.__targetAddress != address) {
+				c.__target = __socket.__resolveTarget(address, port);
+				c.__targetAddress = address;
+				c.__targetPort = port;
+			}
+			if (c.__target != null) {
+				__socket.__sendInPass(__out, 0, length, c.__target, this);
+				return;
+			}
+		}
+		#end
+		__transmit(length, c.sendAddress, c.sendPort);
+	}
+
+	/** A datagram of the pass's batch could not go: lost, and QUIC sends what it carried again. **/
+	@:noCompletion public function __datagramFailed(error:String):Void {}
 
 	/** Sends the first `length` bytes of `__out` to `address` and `port`. **/
 	@:noCompletion private function __transmit(length:Int, address:Null<String>, port:Int):Void {
