@@ -50,6 +50,11 @@ import haxe.ds.IntMap;
 	patch.diffKeys(acked, ackedView, world, view);
 	```
 
+	Most observers hold the frame before the current one, so the same two
+	values would be compared once for each who sees them: `RPCMapChanges`
+	works out once what changed between two frames, and `diffKeys` given it
+	compares nothing for an observer holding the first.
+
 	A `null` base sends every entry as added (`isFull`): the receiver clears
 	what it holds first. An entry both hold whose value is the same bytes is
 	not sent at all, so values that never change once made (a projectile)
@@ -96,6 +101,7 @@ import haxe.ds.IntMap;
 	**Threading.** None: one patch is used by one thread at a time.
 **/
 @:access(crossbyte.ds.IdList)
+@:access(crossbyte.rpc.RPCMapChanges)
 final class RPCMapPatch<V> {
 	/** The values' codec. **/
 	public final codec:RPCCodec<V>;
@@ -131,6 +137,14 @@ final class RPCMapPatch<V> {
 		that arrived. The patch's own list, reused by its next diff.
 	**/
 	public var deferred(get, never):IdList;
+
+	/**
+		The keys the last diff was to (its current keys), ascending, each
+		once: the patch's own list, until its next diff. An observer's view
+		kept as a copy of it is the next diff's base keys, already sorted.
+		Empty in a patch that arrived.
+	**/
+	public var keys(get, never):IdList;
 
 	@:noCompletion public var __added:IdList = new IdList();
 	@:noCompletion public var __updated:IdList = new IdList();
@@ -201,14 +215,29 @@ final class RPCMapPatch<V> {
 		once). Allocates nothing once its lists have grown to the largest
 		view. A `null` base (either part) sends every entry as added.
 
+		With `changes` from `baseValues` to `currentValues`, an entry both
+		views hold is neither compared nor looked up unless they say it
+		changed (`RPCMapChanges`): for the observers that hold the frame
+		before, nearly all of them, worked out once a tick. Changes between
+		any other two maps are ignored.
+
+		A list of keys already ascending is sorted in one pass, so an
+		observer's view kept as a copy of `keys` costs next to nothing as the
+		next diff's base keys.
+
 		@throws ArgumentError For a `null` `currentValues` or `currentKeys`,
-		        or a key a list names that its map does not hold.
+		        or a key a list names that its map does not hold (with
+		        `changes`, not for an unchanged entry both views hold).
 	**/
-	public function diffKeys(baseValues:Null<IntMap<V>>, baseKeys:Null<IdList>, currentValues:IntMap<V>, currentKeys:IdList):RPCMapPatch<V> {
+	public function diffKeys(baseValues:Null<IntMap<V>>, baseKeys:Null<IdList>, currentValues:IntMap<V>, currentKeys:IdList,
+			?changes:RPCMapChanges<V>):RPCMapPatch<V> {
 		if (currentValues == null || currentKeys == null) {
 			throw new ArgumentError("RPCMapPatch.diffKeys needs the current values and keys.");
 		}
 		final full:Bool = baseValues == null || baseKeys == null;
+		// What changed between these two frames, where it is known already.
+		final known:Null<RPCMapChanges<V>> = !full && changes != null && changes.from == baseValues && changes.to == currentValues
+			&& changes.codec == codec ? changes : null;
 		__sending = true;
 		__received = false;
 		isFull = full;
@@ -255,6 +284,19 @@ final class RPCMapPatch<V> {
 				i++;
 			} else if (i >= nc || o < c) {
 				removed.push(o);
+				j++;
+			} else if (known != null) {
+				final at:Int = known.__find(c);
+				if (at >= 0) {
+					__keepSent(__sentBase, __updated.length, baseValues.get(o));
+					__keepSent(__sentCurrent, __updated.length, currentValues.get(c));
+					__updated.push(c);
+					__updatedMasks.push(known.__masks[at]);
+					if (wide) {
+						__updatedMasksHigh.push(known.__masksHigh[at]);
+					}
+				}
+				i++;
 				j++;
 			} else {
 				final was:Null<V> = baseValues.get(o);
@@ -499,6 +541,7 @@ final class RPCMapPatch<V> {
 		removed.length = 0;
 		__added.length = 0;
 		__updated.length = 0;
+		__current.length = 0;
 		if (__budget != null) {
 			__budget.deferred.length = 0;
 		}
@@ -720,6 +763,10 @@ final class RPCMapPatch<V> {
 
 	private inline function get_isEmpty():Bool {
 		return !isFull && removed.length == 0 && __added.length == 0 && __updated.length == 0;
+	}
+
+	private inline function get_keys():IdList {
+		return __current;
 	}
 
 	private inline function get_isPartial():Bool {

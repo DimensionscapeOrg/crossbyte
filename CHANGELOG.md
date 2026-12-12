@@ -51,6 +51,22 @@ All notable changes to CrossByte will be documented in this file.
 - `-D crossbyte_no_http3` leaves HTTP/3 out of a program, about 0.9 MB of a
   native one.
 
+#### RPC
+
+- `RPCMapChanges` works out once which entries changed between two frames of
+  values, and in which fields. `RPCMapPatch.diffKeys` takes it as a last
+  argument and, for an observer holding the first frame, compares nothing
+  and looks nothing up for an entry both views hold that it does not name.
+  A game server sending 800 players what they see, 25 times a second,
+  spent about half the time diffing with it (9 ms a tick, now 5).
+- `RPCMapPatch.keys`: the keys the last diff was to, ascending and each
+  once, to keep as the observer's view.
+
+### Changed
+
+- Sorting a patch's keys costs one pass when they are ascending already, as
+  a view kept from `RPCMapPatch.keys` is.
+
 ## 1.1.0 - 2026-12-09
 
 ### Added

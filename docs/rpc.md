@@ -810,6 +810,27 @@ the patch's lists have grown:
 commands.ships(tick, acked, patch.diffKeys(before, seen, world, seeing));
 ```
 
+Nearly every observer holds the frame before the current one, so in a crowd
+the same two values would be compared once for every observer who sees them.
+`RPCMapChanges` works out once which entries changed between two frames, and
+in which fields; `diffKeys` given it compares nothing, and looks nothing up,
+for an entry both views hold that it does not name. It is used only where the
+patch's base and current values are its two frames: an observer further
+behind is diffed by comparing, as before.
+
+```haxe
+// Given commands:ViewCommands, patch:RPCMapPatch<RemoteShip>, world:IntMap<RemoteShip>, before:IntMap<RemoteShip>, seen:IdList, seeing:IdList, tick:Int, acked:Int, changes:crossbyte.rpc.RPCMapChanges<RemoteShip>.
+changes.between(before, world);
+commands.ships(tick, acked, patch.diffKeys(before, seen, world, seeing, changes));
+```
+
+A server that makes each frame by copying the world's values can compare as
+it copies (`begin`, then `compare` for each key both frames hold), and put a
+value that has not changed into the new frame as it is, the frame before's
+own, rather than copy it. A copy of the patch's `keys`, kept as the
+observer's view, is its next base keys already sorted, which `diffKeys` then
+sorts in one pass.
+
 The client keeps its frames as a map and its keys, and `applyKeys` makes the
 new frame from the one the patch names. A value already in the new frame
 under a key is patched in place, and with `recycle` the values it drops serve
