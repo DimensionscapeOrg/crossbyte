@@ -494,6 +494,39 @@ final class CrossByte extends EventDispatcher {
 	**/
 	public var collectWhenIdle:Bool = false;
 
+	/**
+		How many threads, besides its own, this runtime sends its
+		connections' writes with, natively: what the `NetConnection`s on it
+		(over TCP, not TLS) send in a pass is written at the pass's end in one
+		batch, shared out among this runtime's thread and up to this many of
+		the process's sending threads, which the runtime's thread waits for.
+		A batch of fewer than 32 writes goes on the runtime's thread alone.
+		0 sends one write after another on the runtime's thread, as every
+		other target does.
+
+		A send costs 10 to 14 us on Windows for the few hundred bytes a game
+		server sends a player in a round, over loopback and through a network
+		adapter alike, nearly all of it in the system; one a player a round,
+		at 25 rounds a second, is most of a server's thread once its players
+		are far apart. Sends to different sockets do not wait on one another
+		in the system, so with three threads helping the runtime's thread
+		spends a quarter of the time or less on them, and the process about
+		the same processor time all told: 1,600 sends of 150 bytes took 18.3
+		ms of the runtime's thread on Windows, and 3.6 ms with three.
+
+		Everything but the writes stays on the runtime's thread: what a write
+		leaves waiting (`bytesPending`), the output limit
+		(`maxOutputBufferSize`), and every event, which come once the whole
+		batch has gone, as they do after a flush.
+
+		The threads are made when a batch first needs them, and are the
+		process's: a second runtime batching while they are busy sends on
+		its own thread. By default 3 on a machine with 8 or more logical
+		processors, 1 on one with 2 to 7, 0 on one; `-D crossbyte_send_threads=N`
+		sets the default. Natively only.
+	**/
+	public var sendThreads:Int = __defaultSendThreads();
+
 	// ==== Private Variables ====
 	@:noCompletion private var __tickInterval:Float;
 
@@ -579,6 +612,16 @@ final class CrossByte extends EventDispatcher {
 	// Asked for from inside a pass's flush, for the next; see __queueNextPassFlush.
 	@:noCompletion private var __laterFlushes:Array<PassFlush> = [];
 	@:noCompletion private var __laterSpare:Array<PassFlush> = [];
+	#if (cpp && !macro)
+	// Connections' writes to send at the end of the pass, together; see
+	// __queuePassSend. The array they are walked from is swapped for the
+	// spare, so those asked for meanwhile go in the next batch.
+	@:noCompletion private var __passSends:Array<crossbyte.core._internal.PassSend> = [];
+	@:noCompletion private var __passSendsSpare:Array<crossbyte.core._internal.PassSend> = [];
+	// Those that could not be gathered, flushed after the batch.
+	@:noCompletion private var __passSendsAlone:Array<crossbyte.core._internal.PassSend> = [];
+	@:noCompletion private var __sendBatch:crossbyte._internal.socket.SendBatch = null;
+	#end
 	#if cpp
 	// The chunks this runtime's datagram sockets gather a pass's sends in,
 	// made when one first sends; see DatagramChunks.
@@ -1307,6 +1350,38 @@ final class CrossByte extends EventDispatcher {
 		}
 	}
 
+	#if (cpp && !macro)
+	/**
+		As `__queuePassFlush`, for a connection whose flush is one write to
+		one native socket: sent at the end of the pass with the others, in a
+		batch, from the sending threads (see `sendThreads`). With none, an
+		ordinary pass flush.
+	**/
+	@:noCompletion public function __queuePassSend(item:crossbyte.core._internal.PassSend):Void {
+		if (sendThreads > 0) {
+			__passSends.push(item);
+		} else {
+			__queuePassFlush(item);
+		}
+	}
+
+	/** The default `sendThreads`: see there. **/
+	@:noCompletion private static function __defaultSendThreads():Int {
+		#if crossbyte_send_threads
+		var asked:Null<Int> = Std.parseInt(haxe.macro.Compiler.getDefine("crossbyte_send_threads"));
+		if (asked != null) {
+			return asked > 0 ? asked : 0;
+		}
+		#end
+		var processors:Int = crossbyte.sys.System.processorCount;
+		return processors >= 8 ? 3 : processors >= 2 ? 1 : 0;
+	}
+	#else
+	@:noCompletion private static inline function __defaultSendThreads():Int {
+		return 0;
+	}
+	#end
+
 	#if cpp
 	/** The pool this runtime's datagram sockets take their pass's chunks from. **/
 	@:noCompletion public function __datagramChunks():crossbyte._internal.net.DatagramChunks {
@@ -1331,7 +1406,7 @@ final class CrossByte extends EventDispatcher {
 
 	/** Whether anything is queued for a pass flush the loop has not run yet. **/
 	@:noCompletion private inline function __flushesWaiting():Bool {
-		return __passFlushes.length > __passFlushAt;
+		return __passFlushes.length > __passFlushAt #if (cpp && !macro) || __passSends.length > 0 #end;
 	}
 
 	#if js
@@ -1378,7 +1453,7 @@ final class CrossByte extends EventDispatcher {
 		// Once a frame, and as the runtime exits: what was logged to stdout.
 		Logger.__flushStdout();
 
-		if (__flushingPass || __passFlushAt >= __passFlushes.length) {
+		if (__flushingPass || !__flushesWaiting()) {
 			return;
 		}
 
@@ -1388,6 +1463,11 @@ final class CrossByte extends EventDispatcher {
 		// reported and the walk goes on, rather than leaving the rest for a
 		// next pass the throw would cancel along with the loop.
 		__flushingPass = true;
+		#if (cpp && !macro)
+		// And the connections' writes after them, together; what they ask for
+		// as they are told belongs to this pass too.
+		do {
+		#end
 		while (__passFlushAt < __passFlushes.length) {
 			var item:PassFlush = __passFlushes[__passFlushAt];
 			__passFlushes[__passFlushAt] = null;
@@ -1398,6 +1478,12 @@ final class CrossByte extends EventDispatcher {
 				__uncaught(error, UncaughtErrorEvent.LOOP, item);
 			}
 		}
+		#if (cpp && !macro)
+		if (__passSends.length > 0) {
+			__sendHeld();
+		}
+		} while (__passFlushAt < __passFlushes.length || __passSends.length > 0);
+		#end
 		__passFlushes.resize(0);
 		__passFlushAt = 0;
 		__flushingPass = false;
@@ -1414,6 +1500,79 @@ final class CrossByte extends EventDispatcher {
 			later.resize(0);
 		}
 	}
+
+	#if (cpp && !macro)
+	/**
+		The connections' writes asked for this pass, in one batch (see
+		`SendBatch`): each gathered, sent together, and taken in, before any is
+		told, since telling one may run the application's code, and that may
+		write to, flush or close any socket, one whose bytes are in the batch
+		included. One that cannot be gathered (TLS, full, still connecting) is
+		flushed as it would be otherwise, after the batch.
+	**/
+	@:noCompletion private function __sendHeld():Void {
+		var sends:Array<crossbyte.core._internal.PassSend> = __passSends;
+		__passSends = __passSendsSpare;
+		__passSendsSpare = sends;
+		var batch:crossbyte._internal.socket.SendBatch = __sendBatch;
+		if (batch == null) {
+			batch = __sendBatch = new crossbyte._internal.socket.SendBatch();
+		}
+		var alone:Array<crossbyte.core._internal.PassSend> = __passSendsAlone;
+
+		for (item in sends) {
+			try {
+				if (!item.__gatherPass(batch)) {
+					alone.push(item);
+				}
+			} catch (error:Dynamic) {
+				__uncaught(error, UncaughtErrorEvent.LOOP, item);
+			}
+		}
+		sends.resize(0);
+
+		var gathered:Int = batch.count;
+		if (gathered > 0) {
+			try {
+				batch.__send(sendThreads);
+			} catch (error:Dynamic) {
+				// Nothing was sent (a batch the native side refused): each
+				// takes it as a failed write, as a throwing flush would be.
+				for (i in 0...gathered) {
+					@:privateAccess batch.__spans[3 * i + 2] = crossbyte._internal.socket.SendBatch.FAILED;
+				}
+				__uncaught(error, UncaughtErrorEvent.LOOP, null);
+			}
+			for (i in 0...gathered) {
+				try {
+					batch.__item(i).__settlePass(batch.__outcome(i));
+				} catch (error:Dynamic) {
+					__uncaught(error, UncaughtErrorEvent.LOOP, batch.__item(i));
+				}
+			}
+			for (i in 0...gathered) {
+				var item:crossbyte.core._internal.PassSend = batch.__item(i);
+				try {
+					item.__passSent();
+				} catch (error:Dynamic) {
+					__uncaught(error, UncaughtErrorEvent.LOOP, item);
+				}
+			}
+			batch.__clear();
+		}
+
+		if (alone.length > 0) {
+			for (item in alone) {
+				try {
+					item.__flushPass();
+				} catch (error:Dynamic) {
+					__uncaught(error, UncaughtErrorEvent.LOOP, item);
+				}
+			}
+			alone.resize(0);
+		}
+	}
+	#end
 
 	@:noCompletion private inline function get_uptime():Float {
 		return __timer.time;

@@ -6,6 +6,20 @@ All notable changes to CrossByte will be documented in this file.
 
 ### Added
 
+#### Networking
+
+- `CrossByte.sendThreads`: natively, what the TCP `NetConnection`s on a
+  runtime send in a pass is written at the pass's end in one batch, shared
+  out between the runtime's thread and up to this many of the process's
+  sending threads. One runtime sending 150 bytes to each of 1,600
+  connections a pass spent 18.3 ms of its thread on the writes on Windows,
+  and 3.6 ms with 3 threads, for no more processor time. What a write
+  leaves waiting, the output limit, the water marks and every event stay on
+  the runtime's thread, after the whole batch. 3 by default with 8 or more
+  logical processors, 1 with 2 to 7; batches of fewer than 32 writes stay
+  on the runtime's thread; `-D crossbyte_send_threads=N` sets the default.
+  See docs/runtime.md.
+
 #### Profiling
 
 - `Profiler` records where a runtime's time goes, tick by tick: what went

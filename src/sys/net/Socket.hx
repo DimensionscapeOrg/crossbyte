@@ -946,6 +946,16 @@ class Socket {
 		return __tryWriteThrough(buf, pos, len);
 	}
 
+	/**
+		The native socket, for a write `crossbyte._internal.socket.SendBatch`
+		makes with others: only where `__tryWrite` would write to it
+		directly, as it does with this module's own output. Null for one
+		whose writes go through something else first (TLS), or once closed.
+	**/
+	@:noCompletion private function __sendHandle():Dynamic {
+		return Std.isOfType(output, SocketOutput) ? __s : null;
+	}
+
 	@:noCompletion private function __tryReadThrough(buf:haxe.io.Bytes, pos:Int, len:Int):Int {
 		try {
 			return input.readBytes(buf, pos, len);

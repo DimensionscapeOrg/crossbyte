@@ -23,6 +23,7 @@ import crossbyte.sys.NativeProcessStartupInfo;
 	LoadMain game  --clients 1000 --hz 60 --seconds 600
 	LoadMain churn --plan 50:300,200:300,1000:300,0:120 --client node
 	LoadMain idle  --clients 10000 --seconds 60
+	LoadMain sends --host H --port P --clients 1600 --hz 25 --bytes 150
 	```
 
 	Every process prints `LOAD {json}` lines: a window every `--report`
@@ -92,6 +93,10 @@ class LoadMain extends ServerApplication {
 					new GameServer(crossByte, args).start();
 				case "game-bots":
 					new GameBots(crossByte, args).start();
+				case "sends":
+					new SendFanout(crossByte, args).start();
+				case "sends-sink":
+					new SendFanout.SendSink(crossByte, args).start();
 				case "churn":
 					new ChurnServer(crossByte, args).start();
 				case "churn-bots":
@@ -101,7 +106,7 @@ class LoadMain extends ServerApplication {
 				case "idle-bots":
 					new IdleBots(crossByte, args).start();
 				default:
-					Report.say("usage: LoadMain <game|churn|idle|game-bots|churn-bots|idle-bots> [--name value]...");
+					Report.say("usage: LoadMain <game|churn|idle|sends|game-bots|churn-bots|idle-bots|sends-sink> [--name value]...");
 					Report.say("see tests/load/LoadMain.hx and the README's Testing section");
 					Sys.exit(2);
 			}

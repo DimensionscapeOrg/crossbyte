@@ -1820,6 +1820,59 @@ class Socket extends EventDispatcher implements IDataInput implements IDataOutpu
 	}
 	#end
 
+	#if (cpp && !macro)
+	/**
+		The first half of `flush`, for a write the runtime makes with the
+		pass's others (see `crossbyte._internal.socket.SendBatch`): what waits
+		to go, put in `batch` for `item`. False, with nothing done, where
+		`flush` would not write straight to the system: nothing waiting, not
+		connected, already waiting for room, or TLS. Reads the socket and
+		changes nothing of it, and calls nobody.
+	**/
+	@:noCompletion public function __gatherFlush(batch:crossbyte._internal.socket.SendBatch, item:crossbyte.core._internal.PassSend):Bool {
+		if (flushFull || __socket == null || !__connected || secure || __refusedLength > 0) {
+			return false;
+		}
+		var pending:Int = __output.length - __outputSent;
+		if (pending <= 0) {
+			return false;
+		}
+		var handle:Dynamic = @:privateAccess __socket.__sendHandle();
+		if (handle == null) {
+			return false;
+		}
+		batch.add(item, handle, (__output : Bytes).getData(), __outputSent, pending);
+		return true;
+	}
+
+	/**
+		The rest of `flush` once the batch it was gathered into has gone, as
+		its native branch goes on after its writes: `took` is what the system
+		took, `SendBatch.REFUSED` for nothing and no room, `SendBatch.FAILED`
+		for a failed write. Changes this socket's own state, and calls nobody:
+		the output limit, which `flush` applies last, is the caller's to apply
+		once the whole batch has been taken in. True for a failed write, for
+		which `flush` would have thrown, and gone no further.
+	**/
+	@:noCompletion public function __settleFlush(took:Int):Bool {
+		if (took == crossbyte._internal.socket.SendBatch.FAILED || __socket == null) {
+			return true;
+		}
+		var pendingLength:Int = __output.length - __outputSent;
+		if (took == crossbyte._internal.socket.SendBatch.REFUSED) {
+			flushFull = true;
+			__waitForRoom();
+		} else {
+			__retainPendingOutput(took, pendingLength);
+			if (took > 0) {
+				__bytesSent += took;
+				__noteProgress();
+			}
+		}
+		return false;
+	}
+	#end
+
 	/**
 		Applies `maxOutputBufferSize` once a flush has moved whatever the
 		operating system would accept. Anything still buffered is data the

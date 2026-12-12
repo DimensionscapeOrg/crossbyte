@@ -223,6 +223,41 @@ on one port, give each its own collector and its own fate, at the price of shari
 Spread a process over runtimes when connections need to reach shared state cheaply (a game world, a cache); use
 processes when they do not.
 
+### Sending from more threads
+
+A world that runs on one runtime still sends from more than one thread. What the `NetConnection`s on a runtime send
+in a pass (over TCP; not TLS) is written at the pass's end in one batch, shared out between the runtime's thread and
+up to `sendThreads` of the process's sending threads, which the runtime's thread waits for. Everything else stays on
+the runtime's thread: what a write leaves waiting (`bytesPending`), the output limit, the high and low water marks,
+and every event, which come once the whole batch has gone.
+
+```haxe
+// Given runtime:CrossByte.
+runtime.sendThreads = 3; // the default with 8 or more logical processors
+runtime.sendThreads = 0; // one write after another on the runtime's thread
+```
+
+It is for a server that sends a little to many connections each pass, as a game server sends each player what they
+see: each send is a system call, 10 to 14 µs of it on Windows for a few hundred bytes, and one a player a round
+becomes most of the thread's time once players are spread out. Sends to different sockets do not wait on one another
+in the system. One runtime sending 150 bytes to each of 1,600 connections, 25 times a second, its frame each pass
+(`tests/load`, scenario F, natively on Windows):
+
+| `sendThreads` | to loopback | into a Linux VM | process, of a processor |
+| --- | --- | --- | --- |
+| 0 | 18.3 ms | 19.9 ms | 47 to 50% |
+| 1 | 9.5 ms | 9.7 ms | 45 to 47% |
+| 2 | 6.7 ms | 6.7 ms | 46 to 47% |
+| 3 | 3.6 ms | 5.9 ms | 31 to 51% |
+| 8 | 3.1 ms | 4.5 ms | 45 to 72% |
+
+A batch of fewer than 32 writes goes on the runtime's thread alone, since waking a thread costs about as much as a
+write or two; so a client, or a server with few connections, never starts the threads. They are made when a batch
+first needs them, and kept: one set for the process, which a second runtime batching while they are busy does
+without. The default is 3 with 8 or more logical processors, 1 with 2 to 7, and 0 with one; `-D
+crossbyte_send_threads=N` sets it at build time. Natively only: elsewhere each connection is flushed as it always
+was.
+
 ## Memory and the native collector
 
 hxcpp's collector numbers its 32 KB blocks in two bytes, so a native process can hold about 2 GB of objects and no

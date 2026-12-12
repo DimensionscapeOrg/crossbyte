@@ -34,6 +34,11 @@ typedef socklen_t SocketLen;
 #define MSG_NOSIGNAL 0
 #endif
 
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+#include <vector>
+
 namespace {
 
 static int stdSocketType = 0;
@@ -1180,4 +1185,229 @@ Array<Dynamic> crossbyte_socket_select(Array<Dynamic> rs, Array<Dynamic> ws, Arr
 	}
 	return result;
 #endif
+}
+
+
+// ---------------------------------------------------------------------------
+// A pass's writes to many stream sockets, made together: see
+// crossbyte._internal.socket.SendBatch.
+//
+// A send to a TCP socket costs 10 to 14 us on Windows for the few hundred
+// bytes a game sends a player in a round, over loopback and through a
+// network adapter alike, nearly all of it in the system's own send path. One
+// thread sending to 1,600 players a round, 25 rounds a second, spends most of
+// its time there. Sends to different sockets do not wait on one another in
+// the system, so the batch is shared out among the calling thread and a few
+// threads kept for it: four threads took a round of 1,600 sends from 15.8 ms
+// to 2.9 ms over loopback, and from 19.2 ms to 6.1 ms into a Linux VM.
+//
+// The caller waits for the batch, in a GC-free zone: it is the runtime's
+// thread, which nothing else touches the sockets or their buffers from, so
+// the buffers stay as they are while the threads read them. The threads are
+// the process's, made as they are first asked for and kept, waiting on a
+// condition between batches; they run no Haxe code and are never seen by the
+// collector. One batch uses them at a time: a second runtime's batch, made
+// meanwhile, is sent by its own thread alone.
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/** How many sends a thread takes at a time: about 0.1 ms of them. **/
+static const int SEND_CHUNK = 8;
+
+/**
+	The fewest sends worth waking the threads for. Fewer go on the caller's
+	thread alone: a thread woken from its wait takes some microseconds to
+	start, as long as a send or two, and a batch this small is over by then.
+**/
+static const int SEND_SHARED_FROM = 32;
+
+struct StreamSend {
+	SOCKET socket;
+	const char* data;
+	int length;
+	int result;
+};
+
+/**
+	`length` bytes to a non-blocking stream socket, as Socket.flush writes
+	them natively: until all are taken, the socket will take no more, or a
+	send fails. What was taken; -1 for nothing taken and no room; -2 for a
+	failure, whatever was taken before it, as flush, which throws then, does
+	not count it either.
+**/
+static int crossbyte_stream_send(SOCKET socket, const char* data, int length) {
+	int sent = 0;
+	while (sent < length) {
+		int took = send(socket, data + sent, length - sent, MSG_NOSIGNAL);
+		if (took == SOCKET_ERROR) {
+#if !(defined(HX_WINDOWS) || defined(NEKO_WINDOWS))
+			if (errno == EINTR) {
+				continue;
+			}
+#endif
+			if (crossbyte_would_block()) {
+				return sent > 0 ? sent : -1;
+			}
+			return -2;
+		}
+		if (took == 0) {
+			break;
+		}
+		sent += took;
+	}
+	return sent;
+}
+
+struct SendThreads {
+	std::mutex lock;
+	std::condition_variable work;
+	std::condition_variable finished;
+	StreamSend* sends = nullptr;
+	int count = 0;
+	int next = 0;
+	int remaining = 0;
+	// How many of the batch's writes the threads made, the caller's aside.
+	int helped = 0;
+	int threads = 0;
+	bool busy = false;
+
+	/**
+		Sends a chunk at a time while any are left; called with `lock` held,
+		and returns with it held. `thread` for one of the sending threads,
+		false for the caller.
+	**/
+	void help(std::unique_lock<std::mutex>& held, bool thread) {
+		while (next < count) {
+			int from = next;
+			int to = count - from > SEND_CHUNK ? from + SEND_CHUNK : count;
+			next = to;
+			StreamSend* batch = sends;
+			held.unlock();
+			for (int i = from; i < to; i++) {
+				batch[i].result = crossbyte_stream_send(batch[i].socket, batch[i].data, batch[i].length);
+			}
+			held.lock();
+			remaining -= to - from;
+			if (thread) {
+				helped += to - from;
+			}
+			if (remaining == 0) {
+				finished.notify_all();
+			}
+		}
+	}
+
+	void run() {
+		std::unique_lock<std::mutex> held(lock);
+		for (;;) {
+			work.wait(held, [this] { return next < count; });
+			help(held, true);
+		}
+	}
+
+	/** Up to `wanted` threads; called with `lock` held. **/
+	void grow(int wanted) {
+		while (threads < wanted) {
+			try {
+				std::thread([this] { run(); }).detach();
+			} catch (...) {
+				// None could be made: what there are do the work.
+				return;
+			}
+			threads++;
+		}
+	}
+};
+
+static SendThreads* crossbyte_send_threads() {
+	// Made once and never freed: the threads wait on it for as long as the
+	// process lives, and are ended with it.
+	static SendThreads* shared = new SendThreads();
+	return shared;
+}
+
+} // namespace
+
+/**
+	Writes entry i of a batch, `spans[3i + 1]` bytes of `datas[i]` (a
+	BytesData) from `spans[3i]`, to `sockets[i]`, for i below `count`, and
+	leaves what each write came to (see crossbyte_stream_send) in
+	`spans[3i + 2]`. With `threads` above 0 and enough entries, up to that
+	many of the process's sending threads share the work with the caller's.
+	Every entry is to a different socket. Answers how many of the writes
+	the sending threads made.
+**/
+int crossbyte_stream_send_batch(Array<Dynamic> sockets, Array<Dynamic> datas, Array<int> spans, int count, int threads) {
+	if (count <= 0) {
+		return 0;
+	}
+	if (count > sockets->length || count > datas->length || count > spans->length / 3) {
+		hx::Throw(HX_CSTRING("Invalid batch"));
+	}
+	static thread_local std::vector<StreamSend> sends;
+	if ((int)sends.size() < count) {
+		sends.resize(count);
+	}
+	for (int i = 0; i < count; i++) {
+		Array<unsigned char> data = datas[i];
+		int position = spans[3 * i];
+		int length = spans[3 * i + 1];
+		int dataLength = data.mPtr ? data->length : 0;
+		if (position < 0 || length <= 0 || position > dataLength || length > dataLength - position) {
+			hx::Throw(HX_CSTRING("Invalid data position"));
+		}
+		sends[i].socket = crossbyte_val_sock(sockets[i]);
+		sends[i].data = (const char*)data->GetBase() + position;
+		sends[i].length = length;
+		sends[i].result = -2;
+	}
+
+	// A moving collector could move a buffer the threads are reading, so
+	// there it is held off by not leaving the collector's sight: one that
+	// starts elsewhere meanwhile waits for the batch.
+#if !defined(HXCPP_GC_MOVING)
+	hx::EnterGCFreeZone();
+#endif
+	bool shared = false;
+	int helped = 0;
+	if (threads > 0 && count >= SEND_SHARED_FROM) {
+		SendThreads* pool = crossbyte_send_threads();
+		std::unique_lock<std::mutex> held(pool->lock);
+		if (!pool->busy) {
+			pool->busy = true;
+			shared = true;
+			pool->grow(threads);
+			pool->sends = sends.data();
+			pool->count = count;
+			pool->next = 0;
+			pool->remaining = count;
+			pool->helped = 0;
+			// Only as many as there are chunks for, beside the caller's.
+			int chunks = (count + SEND_CHUNK - 1) / SEND_CHUNK;
+			int wake = chunks - 1 < threads ? chunks - 1 : threads;
+			for (int i = 0; i < wake; i++) {
+				pool->work.notify_one();
+			}
+			pool->help(held, false);
+			pool->finished.wait(held, [pool] { return pool->remaining == 0; });
+			helped = pool->helped;
+			pool->sends = nullptr;
+			pool->count = 0;
+			pool->next = 0;
+			pool->busy = false;
+		}
+	}
+	if (!shared) {
+		for (int i = 0; i < count; i++) {
+			sends[i].result = crossbyte_stream_send(sends[i].socket, sends[i].data, sends[i].length);
+		}
+	}
+#if !defined(HXCPP_GC_MOVING)
+	hx::ExitGCFreeZone();
+#endif
+	for (int i = 0; i < count; i++) {
+		spans[3 * i + 2] = sends[i].result;
+	}
+	return helped;
 }
