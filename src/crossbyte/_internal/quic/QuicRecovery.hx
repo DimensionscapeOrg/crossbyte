@@ -3,7 +3,8 @@ package crossbyte._internal.quic;
 /**
 	Loss detection and congestion control as RFC 9002 gives them: an RTT
 	estimate, packet and time thresholds for declaring loss, a probe timeout
-	when acknowledgements stop coming, and NewReno's window.
+	when acknowledgements stop coming. How much may be in flight is
+	`congestion`'s to say.
 
 	It keeps the sent packets of each packet number space and tells its
 	listener which were acknowledged and which were lost; what that means for
@@ -17,7 +18,11 @@ final class QuicRecovery {
 	public static inline var INITIAL_RTT:Float = 0.333;
 	public static inline var PERSISTENT_CONGESTION_THRESHOLD:Float = 3.0;
 
-	public var maxDatagramSize:Int;
+	/** How much may be in flight, and when the next packet may go. **/
+	public final congestion:QuicCongestion;
+
+	/** Where the records of sent packets come from, and go back to. **/
+	public var pool:QuicPacketPool = new QuicPacketPool();
 
 	public var latestRtt(default, null):Float = 0.0;
 	public var smoothedRtt(default, null):Float = INITIAL_RTT;
@@ -36,9 +41,6 @@ final class QuicRecovery {
 	public var lossDetectionTimer(default, null):Float = 0.0;
 
 	public var bytesInFlight(default, null):Int = 0;
-	public var congestionWindow(default, null):Int;
-	public var slowStartThreshold(default, null):Float = Math.POSITIVE_INFINITY;
-	@:noCompletion private var __recoveryStart:Float = -1.0;
 
 	/** Set by the connection: 1-RTT probes wait for it (RFC 9002 §6.2.1). **/
 	public var handshakeConfirmed:Bool = false;
@@ -49,7 +51,7 @@ final class QuicRecovery {
 	/** Set by the connection: a server held by the anti-amplification limit arms no probe. **/
 	public var amplificationBlocked:Bool = false;
 
-	public final sent:Array<Array<QuicSentPacket>> = [[], [], []];
+	public final sent:Array<QuicSentLog> = [new QuicSentLog(), new QuicSentLog(), new QuicSentLog()];
 	public final largestAcked:Array<Float> = [-1.0, -1.0, -1.0];
 	@:noCompletion private final __lossTime:Array<Float> = [0.0, 0.0, 0.0];
 	@:noCompletion private final __lastAckEliciting:Array<Float> = [0.0, 0.0, 0.0];
@@ -59,26 +61,35 @@ final class QuicRecovery {
 	public var onAcked:Null<(space:Int, packet:QuicSentPacket) -> Void> = null;
 	public var onLost:Null<(space:Int, packet:QuicSentPacket) -> Void> = null;
 
+	// What the ACK being read acknowledged, and what it showed lost, oldest first.
+	@:noCompletion private final __acked:Array<QuicSentPacket> = [];
+	@:noCompletion private final __lost:Array<QuicSentPacket> = [];
+
 	public function new(maxDatagramSize:Int = 1200) {
-		this.maxDatagramSize = maxDatagramSize;
-		congestionWindow = initialWindow();
+		congestion = new QuicCongestion(maxDatagramSize);
 	}
 
-	public inline function initialWindow():Int {
-		var a:Int = 10 * maxDatagramSize;
-		var b:Int = 14720 > 2 * maxDatagramSize ? 14720 : 2 * maxDatagramSize;
-		return a < b ? a : b;
+	/** Bytes the congestion window allows in flight. **/
+	public var congestionWindow(get, never):Int;
+
+	private inline function get_congestionWindow():Int {
+		return Std.int(congestion.window);
 	}
 
-	public inline function minimumWindow():Int {
-		return 2 * maxDatagramSize;
+	/**
+		Whether the window allows another packet. One may be sent whole while
+		there is any room at all, as every QUIC stack does: cut to fit, the
+		last of each window would be a scrap.
+	**/
+	public var hasRoom(get, never):Bool;
+
+	private inline function get_hasRoom():Bool {
+		return bytesInFlight < congestion.window;
 	}
 
-	/** Room the congestion window leaves for more in flight. **/
-	public var congestionRoom(get, never):Int;
-
-	private inline function get_congestionRoom():Int {
-		return congestionWindow > bytesInFlight ? congestionWindow - bytesInFlight : 0;
+	/** When the next packet of data may go, as far as pacing it goes: `now`, or later. **/
+	public inline function sendTime(now:Float):Float {
+		return congestion.sendTime(congestion.maxDatagramSize, hasRttSample ? smoothedRtt : 0.0, now);
 	}
 
 	public function onPacketSent(space:Int, packet:QuicSentPacket, now:Float):Void {
@@ -88,6 +99,7 @@ final class QuicRecovery {
 			if (packet.ackEliciting) {
 				__lastAckEliciting[space] = now;
 				__ackElicitingInFlight[space]++;
+				congestion.onSent(packet.size);
 			}
 			setLossDetectionTimer(now);
 		}
@@ -105,56 +117,84 @@ final class QuicRecovery {
 		if (frame.largestAcknowledged > largestAcked[space]) {
 			largestAcked[space] = frame.largestAcknowledged;
 		}
-		var list:Array<QuicSentPacket> = sent[space];
-		var kept:Array<QuicSentPacket> = [];
-		var newlyAcked:Array<QuicSentPacket> = [];
-		for (p in list) {
-			if (frame.acknowledges(p.packetNumber)) {
-				newlyAcked.push(p);
-			} else {
-				kept.push(p);
-			}
-		}
-		if (newlyAcked.length == 0) {
+		var acked:Array<QuicSentPacket> = __acked;
+		acked.resize(0);
+		__takeAcked(sent[space], frame, acked);
+		if (acked.length == 0) {
 			return true;
 		}
-		__replace(space, kept);
 
-		var largestNewly:QuicSentPacket = newlyAcked[newlyAcked.length - 1];
+		var largest:QuicSentPacket = acked[acked.length - 1];
 		var anyEliciting:Bool = false;
-		for (p in newlyAcked) {
+		for (p in acked) {
 			if (p.ackEliciting) {
 				anyEliciting = true;
 				__ackElicitingInFlight[space]--;
 			}
 		}
-		if (largestNewly.packetNumber == frame.largestAcknowledged && anyEliciting) {
-			latestRtt = now - largestNewly.timeSent;
+		if (largest.packetNumber == frame.largestAcknowledged && anyEliciting) {
+			latestRtt = now - largest.timeSent;
 			__updateRtt(space == 2 ? ackDelay : 0.0, now);
+			if (space == 2) {
+				congestion.onRtt(latestRtt, largest.packetNumber, nextPacketNumber);
+			}
 		}
 
-		var lost:Array<QuicSentPacket> = __detectLost(space, now);
-		__onLost(space, lost, now);
-		for (p in newlyAcked) {
+		var inFlightBefore:Int = bytesInFlight;
+		__detectLost(space, now);
+		__settleLost(space, now);
+		var bytes:Int = 0;
+		for (p in acked) {
 			if (p.inFlight) {
 				bytesInFlight -= p.size;
-				if (!__inRecovery(p.timeSent)) {
-					if (congestionWindow < slowStartThreshold) {
-						congestionWindow += p.size;
-					} else {
-						congestionWindow += Std.int(maxDatagramSize * p.size / congestionWindow);
-					}
+				if (!congestion.inRecovery(p.timeSent)) {
+					bytes += p.size;
 				}
 			}
+		}
+		congestion.onAcked(bytes, inFlightBefore, smoothedRtt, now);
+		for (p in acked) {
 			if (onAcked != null) {
 				onAcked(space, p);
 			}
+			pool.give(p);
 		}
+		acked.resize(0);
 		if (peerValidatedAddress) {
 			ptoCount = 0;
 		}
 		setLossDetectionTimer(now);
 		return true;
+	}
+
+	/** Takes out of `log` the packets `frame` acknowledges, oldest first. **/
+	@:noCompletion private function __takeAcked(log:QuicSentLog, frame:QuicFrame, out:Array<QuicSentPacket>):Void {
+		var ranges:Array<Float> = frame.ackRanges;
+		var i:Int = frame.ackRangeCount - 1;
+		while (i >= 0) {
+			var first:Float = log.first;
+			var high:Float = ranges[i * 2];
+			var low:Float = ranges[i * 2 + 1];
+			i--;
+			if (low < first) {
+				low = first;
+			}
+			if (high > first + log.count - 1) {
+				high = first + log.count - 1;
+			}
+			if (high < low) {
+				continue;
+			}
+			var at:Int = Std.int(low - first);
+			var end:Int = Std.int(high - first);
+			while (at <= end) {
+				var p:Null<QuicSentPacket> = log.take(at++);
+				if (p != null) {
+					out.push(p);
+				}
+			}
+		}
+		log.trim();
 	}
 
 	@:noCompletion private function __updateRtt(ackDelay:Float, now:Float):Void {
@@ -181,52 +221,53 @@ final class QuicRecovery {
 		smoothedRtt = 0.875 * smoothedRtt + 0.125 * adjusted;
 	}
 
-	@:noCompletion private function __detectLost(space:Int, now:Float):Array<QuicSentPacket> {
+	/** Takes out of `space` the packets now lost, into `__lost`, and sets when the next will be. **/
+	@:noCompletion private function __detectLost(space:Int, now:Float):Void {
 		__lossTime[space] = 0.0;
-		var lost:Array<QuicSentPacket> = [];
+		var lost:Array<QuicSentPacket> = __lost;
+		lost.resize(0);
 		var largest:Float = largestAcked[space];
 		if (largest < 0) {
-			return lost;
+			return;
 		}
 		var delay:Float = TIME_THRESHOLD * (latestRtt > smoothedRtt ? latestRtt : smoothedRtt);
 		if (delay < GRANULARITY) {
 			delay = GRANULARITY;
 		}
-		var kept:Array<QuicSentPacket> = [];
-		for (p in sent[space]) {
-			if (p.packetNumber > largest) {
-				kept.push(p);
+		// Only what is older than the largest acknowledged can be lost, and
+		// of that all but the last few is, so this stops early.
+		var log:QuicSentLog = sent[space];
+		var i:Int = 0;
+		while (i < log.count && log.first + i <= largest) {
+			var p:Null<QuicSentPacket> = log.at(i);
+			if (p == null) {
+				i++;
 				continue;
 			}
 			// timeSent + delay, the same sum the loss timer is set to: written as
 			// timeSent <= now - delay it can round the other way at that very
 			// instant, and the timer would fire and be set again forever.
 			if (p.timeSent + delay <= now || largest >= p.packetNumber + PACKET_THRESHOLD) {
+				log.take(i);
 				lost.push(p);
 				if (p.ackEliciting) {
 					__ackElicitingInFlight[space]--;
 				}
-			} else {
-				kept.push(p);
-				var at:Float = p.timeSent + delay;
-				if (__lossTime[space] == 0 || at < __lossTime[space]) {
-					__lossTime[space] = at;
-				}
+			} else if (__lossTime[space] == 0) {
+				__lossTime[space] = p.timeSent + delay;
 			}
+			i++;
 		}
-		if (lost.length > 0) {
-			__replace(space, kept);
-		}
-		return lost;
+		log.trim();
 	}
 
-	@:noCompletion private function __onLost(space:Int, lost:Array<QuicSentPacket>, now:Float):Void {
+	/** Settles what `__detectLost` found: the congestion it shows, and their frames. **/
+	@:noCompletion private function __settleLost(space:Int, now:Float):Void {
+		var lost:Array<QuicSentPacket> = __lost;
 		if (lost.length == 0) {
 			return;
 		}
-		var lastLossSent:Float = 0.0;
-		var earliestEliciting:Float = Math.POSITIVE_INFINITY;
-		var latestEliciting:Float = 0.0;
+		var lastLossSent:Float = -1.0;
 		for (p in lost) {
 			if (p.inFlight) {
 				bytesInFlight -= p.size;
@@ -234,43 +275,48 @@ final class QuicRecovery {
 					lastLossSent = p.timeSent;
 				}
 			}
-			if (p.ackEliciting) {
-				if (p.timeSent < earliestEliciting) {
-					earliestEliciting = p.timeSent;
-				}
-				if (p.timeSent > latestEliciting) {
-					latestEliciting = p.timeSent;
-				}
+		}
+		if (lastLossSent >= 0) {
+			congestion.onLost(lastLossSent, now);
+			if (__persistent(lost)) {
+				congestion.onPersistentCongestion();
 			}
+		}
+		for (p in lost) {
 			if (onLost != null) {
 				onLost(space, p);
 			}
+			pool.give(p);
 		}
-		if (lastLossSent > 0) {
-			__congestionEvent(lastLossSent, now);
+		lost.resize(0);
+	}
+
+	/**
+		Whether `lost` shows persistent congestion (RFC 9002 §7.6): every
+		packet for three probe timeouts, since the first RTT sample.
+	**/
+	@:noCompletion private function __persistent(lost:Array<QuicSentPacket>):Bool {
+		if (!hasRttSample) {
+			return false;
 		}
-		// Persistent congestion (RFC 9002 §7.6): ack-eliciting losses spanning
-		// three probe timeouts, all sent after the first RTT sample.
-		if (hasRttSample && earliestEliciting > __firstRttSampleTime) {
-			var duration:Float = (smoothedRtt + Math.max(4 * rttVariance, GRANULARITY) + maxAckDelay) * PERSISTENT_CONGESTION_THRESHOLD;
-			if (latestEliciting - earliestEliciting > duration) {
-				congestionWindow = minimumWindow();
-				__recoveryStart = -1.0;
+		var duration:Float = (ptoDuration() + maxAckDelay) * PERSISTENT_CONGESTION_THRESHOLD;
+		var start:Float = -1.0;
+		var next:Float = -1.0;
+		for (p in lost) {
+			if (p.packetNumber != next) {
+				// One between this and the last was not lost.
+				start = -1.0;
+			}
+			next = p.packetNumber + 1;
+			if (p.ackEliciting && p.timeSent > __firstRttSampleTime) {
+				if (start < 0) {
+					start = p.timeSent;
+				} else if (p.timeSent - start > duration) {
+					return true;
+				}
 			}
 		}
-	}
-
-	@:noCompletion private inline function __inRecovery(sentTime:Float):Bool {
-		return sentTime <= __recoveryStart;
-	}
-
-	@:noCompletion private function __congestionEvent(sentTime:Float, now:Float):Void {
-		if (__inRecovery(sentTime)) {
-			return;
-		}
-		__recoveryStart = now;
-		slowStartThreshold = congestionWindow * 0.5;
-		congestionWindow = Std.int(Math.max(slowStartThreshold, minimumWindow()));
+		return false;
 	}
 
 	/** The earliest loss time of any space, with its space; 0 and -1 for none. **/
@@ -293,7 +339,9 @@ final class QuicRecovery {
 	}
 
 	@:noCompletion private function __ptoTimeAndSpace(now:Float):Float {
-		var duration:Float = ptoDuration() * Math.pow(2, ptoCount);
+		// Doubled for each probe unanswered; the idle timeout comes long before 20.
+		var backoff:Float = 1 << (ptoCount < 20 ? ptoCount : 20);
+		var duration:Float = ptoDuration() * backoff;
 		var anyInFlight:Bool = __ackElicitingInFlight[0] > 0 || __ackElicitingInFlight[1] > 0 || __ackElicitingInFlight[2] > 0;
 		if (!anyInFlight) {
 			// A client that has not had its address validated probes anyway, so
@@ -312,7 +360,7 @@ final class QuicRecovery {
 				if (!handshakeConfirmed) {
 					break;
 				}
-				d += maxAckDelay * Math.pow(2, ptoCount);
+				d += maxAckDelay * backoff;
 			}
 			var t:Float = __lastAckEliciting[s] + d;
 			if (t < timeout) {
@@ -350,7 +398,8 @@ final class QuicRecovery {
 		var lossTime:Float = __lossTimeAndSpace();
 		if (lossTime != 0) {
 			var space:Int = __timerSpace;
-			__onLost(space, __detectLost(space, now), now);
+			__detectLost(space, now);
+			__settleLost(space, now);
 			setLossDetectionTimer(now);
 			return -1;
 		}
@@ -367,12 +416,7 @@ final class QuicRecovery {
 			return;
 		}
 		__discarded[space] = true;
-		for (p in sent[space]) {
-			if (p.inFlight) {
-				bytesInFlight -= p.size;
-			}
-		}
-		__replace(space, []);
+		__drop(space);
 		__ackElicitingInFlight[space] = 0;
 		__lossTime[space] = 0.0;
 		__lastAckEliciting[space] = 0.0;
@@ -386,12 +430,7 @@ final class QuicRecovery {
 		acknowledged, and is sent again rather than declared lost.
 	**/
 	public function forget(space:Int, now:Float):Void {
-		for (p in sent[space]) {
-			if (p.inFlight) {
-				bytesInFlight -= p.size;
-			}
-		}
-		__replace(space, []);
+		__drop(space);
 		__ackElicitingInFlight[space] = 0;
 		__lossTime[space] = 0.0;
 		__lastAckEliciting[space] = 0.0;
@@ -400,11 +439,21 @@ final class QuicRecovery {
 		setLossDetectionTimer(now);
 	}
 
+	/** Drops what was sent in `space`, which no longer counts as in flight. **/
+	@:noCompletion private function __drop(space:Int):Void {
+		var log:QuicSentLog = sent[space];
+		for (i in 0...log.count) {
+			var p:Null<QuicSentPacket> = log.at(i);
+			if (p != null && p.inFlight) {
+				bytesInFlight -= p.size;
+			}
+		}
+		log.clear();
+	}
+
 	/** The peer is at another host now: a fresh congestion window and RTT estimate for the new path (RFC 9000 §9.4). **/
 	public function resetPath():Void {
-		congestionWindow = initialWindow();
-		slowStartThreshold = Math.POSITIVE_INFINITY;
-		__recoveryStart = -1.0;
+		congestion.reset();
 		hasRttSample = false;
 		smoothedRtt = INITIAL_RTT;
 		rttVariance = INITIAL_RTT / 2;
@@ -417,9 +466,5 @@ final class QuicRecovery {
 
 	public function ackElicitingInFlight(space:Int):Int {
 		return __ackElicitingInFlight[space];
-	}
-
-	@:noCompletion private inline function __replace(space:Int, list:Array<QuicSentPacket>):Void {
-		sent[space] = list;
 	}
 }

@@ -21,6 +21,14 @@ class QuicNetwork {
 	public var jitter:Float = 0.0;
 	public var lossRate:Float = 0.0;
 
+	/** Bytes a second the link to the server takes, or 0 for no limit, and the bytes that may wait for it: a datagram past that is dropped. **/
+	public var bandwidth:Float = 0.0;
+
+	public var queueLimit:Int = 1000000;
+
+	// When the link will have sent all that waits for it.
+	@:noCompletion private var __linkFree:Float = 0.0;
+
 	/** Return true to drop a datagram: the direction, its index in that direction, its bytes. **/
 	public var drop:Null<(toServer:Bool, index:Int, data:Bytes) -> Bool> = null;
 
@@ -150,7 +158,17 @@ class QuicNetwork {
 			droppedCount++;
 			return;
 		}
-		var at:Float = now + delay + (jitter > 0 ? __random() * jitter : 0.0);
+		var leaves:Float = now;
+		if (bandwidth > 0 && toServer) {
+			var free:Float = __linkFree > now ? __linkFree : now;
+			if ((free - now) * bandwidth + data.length > queueLimit) {
+				droppedCount++;
+				return;
+			}
+			leaves = free + data.length / bandwidth;
+			__linkFree = leaves;
+		}
+		var at:Float = leaves + delay + (jitter > 0 ? __random() * jitter : 0.0);
 		__flight.push({at: at, toServer: toServer, data: data, order: __order++});
 	}
 

@@ -72,6 +72,7 @@ class QuicEndpoint implements DatagramReceiver implements QuicCidIssuer {
 	@:noCompletion private final __runtime:CrossByte;
 	@:noCompletion private final __out:ByteArray;
 	@:noCompletion private final __header:QuicPacketHeader = new QuicPacketHeader();
+	@:noCompletion private final __packets:QuicPacketPool = new QuicPacketPool();
 	@:noCompletion private var __handshaking:Int = 0;
 	@:noCompletion private var __closed:Bool = false;
 	/** Whether this endpoint is already handling something that flushes when done: a wake then waits for it. **/
@@ -290,6 +291,7 @@ class QuicEndpoint implements DatagramReceiver implements QuicCidIssuer {
 
 	@:noCompletion private function __adopt(c:QuicConnection, cid:Bytes):Void {
 		c.__issuer = this;
+		c.recovery.pool = __packets;
 		c.onWake = () -> __wake(c);
 		__connections.push(c);
 		__route(cid, c);

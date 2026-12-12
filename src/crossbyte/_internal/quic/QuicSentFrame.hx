@@ -28,7 +28,11 @@ final class QuicSentFrame {
 	public var length:Int;
 	public var fin:Bool;
 
-	public function new(kind:Int, id:Float = 0.0, offset:Float = 0.0, length:Int = 0, fin:Bool = false) {
+	public function new(kind:Int, id:Float, offset:Float, length:Int, fin:Bool) {
+		set(kind, id, offset, length, fin);
+	}
+
+	public inline function set(kind:Int, id:Float, offset:Float, length:Int, fin:Bool):Void {
 		this.kind = kind;
 		this.id = id;
 		this.offset = offset;
