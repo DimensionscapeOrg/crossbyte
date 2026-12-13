@@ -37,7 +37,11 @@ class SocketSecureWriteTest extends utest.Test {
 			return;
 		}
 		for (slice in [1024, 4096, 64 * 1024]) {
-			__stream(fixture, slice);
+			// A stream that stopped has said why; the next would only wait out
+			// a quiet of its own before saying the same.
+			if (!__stream(fixture, slice)) {
+				return;
+			}
 		}
 	}
 
@@ -203,7 +207,7 @@ class SocketSecureWriteTest extends utest.Test {
 				seen = received.length;
 				quietSince = haxe.Timer.stamp();
 			}
-			return (wanted > 0 && received.length >= wanted) || haxe.Timer.stamp() - quietSince > 4.0;
+			return (wanted > 0 && received.length >= wanted) || haxe.Timer.stamp() - quietSince > QUIET;
 		}, 30.0);
 
 		SpreadSupport.on(writer, () -> {
@@ -225,7 +229,8 @@ class SocketSecureWriteTest extends utest.Test {
 		Assert.equals(wanted, received.length, "the end of a message read slowly never came");
 	}
 
-	private function __stream(fixture:TLSTestFixture.TLSFixtureData, slice:Int):Void {
+	/** One stream of `slice`-byte writes, checked at the far end; whether all of it came. **/
+	private function __stream(fixture:TLSTestFixture.TLSFixtureData, slice:Int):Bool {
 		var writer:CrossByte = SpreadSupport.runtime(60);
 		var reader:CrossByte = SpreadSupport.runtime(60);
 		var accepted:Null<Socket> = null;
@@ -295,7 +300,7 @@ class SocketSecureWriteTest extends utest.Test {
 				seen = got;
 				quietSince = haxe.Timer.stamp();
 			}
-			return got >= total || haxe.Timer.stamp() - quietSince > 4.0;
+			return got >= total || haxe.Timer.stamp() - quietSince > QUIET;
 		}, 30.0);
 
 		// Short of its length: said with what each end holds, and before
@@ -331,12 +336,12 @@ class SocketSecureWriteTest extends utest.Test {
 			Assert.equals(total, got, 'a stream written $slice bytes at a time lost bytes on the way');
 		}
 		Assert.equals(-1, firstWrong, 'a stream written $slice bytes at a time was wrong from byte $firstWrong');
+		return !stopped;
 	}
 
 	/**
 		What a stream that stopped short holds at each end, for the failure's
-		message: on a macOS runner the stream stops now and then with every
-		byte that came right and nothing logged, which says only that it did.
+		message.
 
 		Each socket is asked on its own runtime, with how long the runtime took
 		to answer. Then each end is made to go on by hand, the reader first, to
@@ -408,6 +413,15 @@ class SocketSecureWriteTest extends utest.Test {
 		#end
 		return held;
 	}
+
+	/**
+		How long a stream may go without a byte before it is taken to have
+		stopped. A macOS CI runner now and then holds a non-blocking send to
+		loopback inside the kernel for seconds, with the send buffer empty,
+		over TLS and plain TCP alike, and the stream then arrives whole: 7.6 s
+		was the longest in some 25,000 streams.
+	**/
+	private static inline var QUIET:Float = 15.0;
 
 	private static inline function __ms(seconds:Float):Int {
 		return Math.round(seconds * 1000);
